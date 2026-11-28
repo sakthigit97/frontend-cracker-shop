@@ -64,6 +64,7 @@ export default function Chits() {
     const [search, setSearch] = useState("");
     const [page, setPage] = useState(1);
     const [openHistory, setOpenHistory] = useState<string | null>(null);
+    const [quantities, setQuantities] = useState<Record<string, number>>({});
     const hasLoadedChits = useRef(false);
 
     const load = useCallback(async (force = false) => {
@@ -107,7 +108,7 @@ export default function Chits() {
     const handleJoin = async (scheme: ChitScheme) => {
         try {
             setJoiningId(scheme.chitId);
-            await joinChit(scheme.chitId);
+            await joinChit(scheme.chitId, quantities[scheme.chitId] ?? 1);
             showAlert({ type: "success", message: `You joined ${scheme.name}.` });
             await load(true);
         } catch (error) {
@@ -221,13 +222,13 @@ export default function Chits() {
                                         const alreadyJoined = joinedIds.has(scheme.chitId);
                                         const canJoin = scheme.joinDeadline >= currentDay &&
                                             scheme.startDate > currentDay;
-                                        const installmentCount = Math.ceil(
+                                        const installmentCount = scheme.tenureMonths || Math.ceil(
                                             scheme.payableAmount / scheme.monthlyAmount
                                         );
                                         const finalInstallment = Math.round(
                                             (scheme.payableAmount -
                                                 scheme.monthlyAmount * (installmentCount - 1)) * 100
-                                        ) / 100;
+                                        ) / 100 * (quantities[scheme.chitId] ?? 1);
                                         return (
                                             <article key={scheme.chitId} className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
                                                 <div className="h-1.5 bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500" />
@@ -253,6 +254,7 @@ export default function Chits() {
                                                     <p className="mt-4 line-clamp-2 min-h-10 text-sm leading-5 text-gray-500">
                                                         {scheme.description || "A flexible monthly payment plan with a special scheme discount."}
                                                     </p>
+                                                    {scheme.addOn && <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Perk: {scheme.addOn}</p>}
                                                     <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
                                                         <div className="rounded-xl bg-gray-50 p-3">
                                                             <span className="block text-xs text-gray-500">Package</span>
@@ -260,17 +262,20 @@ export default function Chits() {
                                                         </div>
                                                         <div className="rounded-xl bg-amber-50 p-3">
                                                             <span className="block text-xs text-amber-800">Your total</span>
-                                                            <strong className="mt-1 block truncate text-amber-950">{currency(scheme.payableAmount)}</strong>
+                                                            <strong className="mt-1 block truncate text-amber-950">{currency(scheme.payableAmount * (quantities[scheme.chitId] ?? 1))}</strong>
                                                         </div>
                                                         <div className="rounded-xl bg-gray-50 p-3">
                                                             <span className="block text-xs text-gray-500">Monthly up to</span>
-                                                            <strong className="mt-1 block truncate text-gray-800">{currency(scheme.monthlyAmount)}</strong>
+                                                            <strong className="mt-1 block truncate text-gray-800">{currency(scheme.monthlyAmount * (quantities[scheme.chitId] ?? 1))}</strong>
                                                         </div>
                                                         <div className="rounded-xl bg-gray-50 p-3">
                                                             <span className="block text-xs text-gray-500">Payment period</span>
                                                             <strong className="mt-1 block truncate text-gray-800">{installmentCount} months</strong>
                                                         </div>
                                                     </div>
+                                                    {canJoin && !alreadyJoined && <label className="mt-3 block text-sm font-medium text-gray-700">Quantity
+                                                        <input aria-label={`Quantity for ${scheme.name}`} type="number" min="1" step="1" value={quantities[scheme.chitId] ?? 1} onChange={(event) => setQuantities((state) => ({ ...state, [scheme.chitId]: Math.max(1, Number(event.target.value) || 1) }))} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
+                                                    </label>}
                                                     <div className="mt-3 flex items-start justify-between gap-2 rounded-xl border border-gray-100 px-3 py-2.5 text-xs">
                                                         <span className="text-gray-500">Final installment</span>
                                                         <strong className="text-gray-800">{currency(finalInstallment)}</strong>
@@ -283,6 +288,10 @@ export default function Chits() {
                                                         <div className="flex items-center justify-between gap-2">
                                                             <span className="inline-flex items-center gap-1.5"><FaClock />Starts</span>
                                                             <strong className="text-gray-700">{formatDate(scheme.startDate)}</strong>
+                                                        </div>
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <span className="inline-flex items-center gap-1.5"><FaClock />Ends</span>
+                                                            <strong className="text-gray-700">{formatDate(scheme.endDate)}</strong>
                                                         </div>
                                                     </div>
                                                     <button
@@ -349,6 +358,7 @@ export default function Chits() {
                                     const nextInstallment = member.installments.find(
                                         (installment) => installment.status !== "paid"
                                     );
+                                    const eligibleDueDate = member.installments.find((item) => item.status !== "paid" && item.dueDate.slice(0, 7) <= currentDay.slice(0, 7))?.dueDate;
                                     const progress = member.payableAmount > 0
                                         ? Math.min(100, Math.round(member.totalPaid / member.payableAmount * 100))
                                         : 0;
@@ -362,7 +372,7 @@ export default function Chits() {
                                                         <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Joined plan</p>
                                                         <h3 className="mt-1 truncate text-lg font-semibold text-gray-900">{scheme?.name ?? "Chit scheme"}</h3>
                                                         <p className="mt-1 text-xs text-gray-500">
-                                                            Joined {new Date(member.joinedAt).toLocaleDateString("en-IN")}
+                                                            Joined {new Date(member.joinedAt).toLocaleDateString("en-IN")} · Quantity {member.quantity ?? 1}
                                                         </p>
                                                     </div>
                                                     {remaining === 0 ? (
@@ -401,6 +411,13 @@ export default function Chits() {
                                                     <div className="h-2 overflow-hidden rounded-full bg-gray-100">
                                                         <div className={`h-full rounded-full ${progress === 100 ? "bg-emerald-500" : "bg-[var(--color-accent)]"}`} style={{ width: `${progress}%` }} />
                                                     </div>
+                                                </div>
+                                                <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Monthly installment status">
+                                                    {member.installments.map((item) => {
+                                                        const paid = item.status === "paid";
+                                                        const eligible = item.dueDate === eligibleDueDate;
+                                                        return <span key={item.dueDate} title={`${formatDate(item.dueDate)}: ${paid ? "Paid" : eligible ? "Eligible" : "Not eligible"}`} className={`rounded-full px-2 py-1 text-xs font-semibold ${paid ? "bg-emerald-100 text-emerald-800" : eligible ? "bg-orange-100 text-orange-800" : "bg-rose-100 text-rose-800"}`}>{new Date(`${item.dueDate}T00:00:00`).toLocaleDateString("en-IN", { month: "short" })}</span>;
+                                                    })}
                                                 </div>
 
                                                 {nextInstallment && (
@@ -446,7 +463,7 @@ export default function Chits() {
                                                                     </p>
                                                                     {installment.paymentHistory.map((payment, index) => (
                                                                         <p key={`${payment.receivedAt}-${index}`} className="mt-2 border-t border-gray-200 pt-2 text-xs text-gray-500">
-                                                                            Received {currency(payment.amount)} · {new Date(payment.receivedAt).toLocaleDateString("en-IN")}
+                                                                            Received {currency(payment.amount)} · {payment.receivedDate ? formatDate(payment.receivedDate) : new Date(payment.receivedAt).toLocaleDateString("en-IN")}{payment.paidIntoAccount ? ` · Paid into ${payment.paidIntoAccount}` : ""}
                                                                             {payment.note ? ` · ${payment.note}` : ""}
                                                                         </p>
                                                                     ))}

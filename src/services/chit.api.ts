@@ -11,9 +11,10 @@ export function listMyChits(): Promise<MyChit[]> {
     return apiFetch("/chits/mine", {}, API_BASE_URL);
 }
 
-export function joinChit(chitId: string) {
+export function joinChit(chitId: string, quantity = 1) {
     return apiFetch(`/chits/${encodeURIComponent(chitId)}/join`, {
         method: "POST",
+        body: JSON.stringify({ quantity }),
     }, API_BASE_URL);
 }
 
@@ -27,11 +28,9 @@ export function createChit(payload: {
     packageAmount: number;
     discountType: "flat" | "percentage";
     discountValue: number;
-    monthlyAmount: number;
-    joinDeadline: string;
+    tenureMonths: number;
     startDate: string;
-    endDate: string;
-    reminderDate: string;
+    addOn?: string;
 }): Promise<ChitScheme> {
     return apiFetch("/admin/chits", {
         method: "POST",
@@ -49,7 +48,7 @@ export function listChitMembers(chitId: string): Promise<{
 export function recordChitPayment(
     chitId: string,
     userId: string,
-    payload: { dueDate: string; amount: number; note?: string }
+    payload: { dueDate: string; amount: number; note?: string; receivedDate: string; paidIntoAccountId: string }
 ) {
     return apiFetch(
         `/admin/chits/${encodeURIComponent(chitId)}/members/${encodeURIComponent(userId)}/payments`,

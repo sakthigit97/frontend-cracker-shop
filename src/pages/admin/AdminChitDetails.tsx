@@ -13,6 +13,7 @@ import { useAlert } from "../../store/alert.store";
 import { recordChitPayment } from "../../services/chit.api";
 import type { ChitMember } from "../../types/chit";
 import { useChitStore } from "../../store/chit.store";
+import { useConfigStore } from "../../store/config.store";
 
 const EMPTY_MEMBERS: ChitMember[] = [];
 
@@ -42,8 +43,12 @@ export default function AdminChitDetails() {
     const fetchChitMembers = useChitStore((state) => state.fetchChitMembers);
     const [loading, setLoading] = useState(true);
     const [savingKey, setSavingKey] = useState<string | null>(null);
-    const [amounts, setAmounts] = useState<Record<string, string>>({});
     const [notes, setNotes] = useState<Record<string, string>>({});
+    const [receivedDates, setReceivedDates] = useState<Record<string, string>>({});
+    const [accountIds, setAccountIds] = useState<Record<string, string>>({});
+    const config = useConfigStore((state) => state.config);
+    const loadConfig = useConfigStore((state) => state.loadConfig);
+    const paymentAccounts = Array.isArray(config?.paymentAccounts) ? config.paymentAccounts.filter((account: any) => account.isActive !== false) : [];
     const [search, setSearch] = useState("");
     const hasLoadedScheme = useRef(false);
 
@@ -66,6 +71,7 @@ export default function AdminChitDetails() {
     useEffect(() => {
         void load();
     }, [load]);
+    useEffect(() => { void loadConfig(); }, [loadConfig]);
 
     const filteredMembers = useMemo(() => {
         const query = search.trim().toLowerCase();
@@ -80,15 +86,15 @@ export default function AdminChitDetails() {
         installment: ChitMember["installments"][number],
         key: string
     ) => {
-        const amount = amounts[key]?.trim()
-            ? Number(amounts[key])
-            : installment.amount - installment.paidAmount;
+        const amount = installment.amount - installment.paidAmount;
         try {
             setSavingKey(key);
             const updatedMember: ChitMember = await recordChitPayment(chitId, member.userId, {
                 dueDate: installment.dueDate,
                 amount,
                 note: notes[key],
+                receivedDate: receivedDates[key] || today(),
+                paidIntoAccountId: accountIds[key] || "",
             });
             const payoutCredited = updatedMember.installments.every(
                 (item) => item.status === "paid" && item.paidAmount >= item.amount
@@ -96,7 +102,7 @@ export default function AdminChitDetails() {
             showAlert({
                 type: "success",
                 message: payoutCredited
-                    ? `Final payment recorded. ${currency(scheme?.packageAmount ?? 0)} credited to the user's chit balance.`
+                    ? `Final payment recorded. ${currency((scheme?.packageAmount ?? 0) * (member.quantity ?? 1))} credited to the user's chit balance.`
                     : "Payment recorded.",
             });
             await load(true);
@@ -109,6 +115,12 @@ export default function AdminChitDetails() {
         } finally {
             setSavingKey(null);
         }
+    };
+
+    const accountLabel = (id?: string) => {
+        if (!id) return "";
+        const account = (config?.paymentAccounts ?? []).find((item: any) => item.id === id);
+        return account ? (account.name || account.bankName || account.upiId || account.accountNumber || account.id) : id;
     };
 
     return (
@@ -228,6 +240,7 @@ export default function AdminChitDetails() {
                             const isOverdue = Boolean(
                                 nextInstallment && nextInstallment.dueDate < today()
                             );
+                            const eligibleMonth = member.installments.find((item) => item.status !== "paid" && item.dueDate.slice(0, 7) <= today().slice(0, 7))?.dueDate;
                             return (
                                 <article key={member.userId} className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
                                     <div className="p-5 sm:p-6">
@@ -240,7 +253,7 @@ export default function AdminChitDetails() {
                                                     <h3 className="truncate font-semibold text-gray-900">{member.name || "Customer"}</h3>
                                                     <p className="mt-0.5 text-sm text-gray-500">{member.phone}</p>
                                                     <p className="mt-1 text-xs text-gray-400">
-                                                        Joined {new Date(member.joinedAt).toLocaleDateString("en-IN")}
+                                                        Joined {new Date(member.joinedAt).toLocaleDateString("en-IN")} · Quantity {member.quantity ?? 1}
                                                     </p>
                                                 </div>
                                             </div>
@@ -267,6 +280,13 @@ export default function AdminChitDetails() {
                                                     style={{ width: `${progress}%` }}
                                                 />
                                             </div>
+                                            <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Monthly installment status">
+                                                {member.installments.map((item) => {
+                                                    const status = item.status === "paid" ? "Paid" : item.dueDate === eligibleMonth ? "Eligible" : "Not eligible";
+                                                    const color = status === "Paid" ? "bg-emerald-100 text-emerald-800" : status === "Eligible" ? "bg-orange-100 text-orange-800" : "bg-rose-100 text-rose-800";
+                                                    return <span key={item.dueDate} title={`${dateLabel(item.dueDate)}: ${status}`} className={`rounded-full px-2 py-1 text-xs font-semibold ${color}`}>{new Date(`${item.dueDate}T00:00:00`).toLocaleDateString("en-IN", { month: "short" })}</span>;
+                                                })}
+                                            </div>
                                         </div>
 
                                         {nextInstallment ? (
@@ -292,23 +312,21 @@ export default function AdminChitDetails() {
                                                     </span>
                                                 </div>
                                                 <form
-                                                    className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+                                                    className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4"
                                                     onSubmit={(event) => {
                                                         event.preventDefault();
                                                         void handlePayment(member, nextInstallment, nextKey);
                                                     }}
                                                 >
-                                                    <input
-                                                        aria-label={`Payment amount for ${dateLabel(nextInstallment.dueDate)}`}
-                                                        type="number"
-                                                        min="0.01"
-                                                        max={nextOutstanding}
-                                                        step="0.01"
-                                                        placeholder={`Amount up to ${currency(nextOutstanding)}`}
-                                                        value={amounts[nextKey] ?? ""}
-                                                        onChange={(event) => setAmounts((current) => ({ ...current, [nextKey]: event.target.value }))}
-                                                        className="min-w-0 rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]"
-                                                    />
+                                                    <label className="text-xs text-gray-500">Received on
+                                                        <input aria-label={`Payment received date for ${member.name}`} type="date" max={today()} required value={receivedDates[nextKey] ?? today()} onChange={(event) => setReceivedDates((state) => ({ ...state, [nextKey]: event.target.value }))} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm" />
+                                                    </label>
+                                                    <label className="text-xs text-gray-500">Paid into
+                                                        <select aria-label={`Paid into account for ${member.name}`} required value={accountIds[nextKey] ?? ""} onChange={(event) => setAccountIds((state) => ({ ...state, [nextKey]: event.target.value }))} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm">
+                                                            <option value="">Select active account</option>
+                                                            {paymentAccounts.map((account: any) => <option key={account.id} value={account.id}>{account.name || account.bankName || account.upiId || account.accountNumber || account.id}</option>)}
+                                                        </select>
+                                                    </label>
                                                     <input
                                                         aria-label={`Payment note for ${dateLabel(nextInstallment.dueDate)}`}
                                                         maxLength={120}
@@ -319,10 +337,10 @@ export default function AdminChitDetails() {
                                                     />
                                                     <button
                                                         type="submit"
-                                                        disabled={savingKey === nextKey}
-                                                        className="rounded-lg bg-[var(--color-primary)] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-wait disabled:opacity-50"
+                                                        disabled={savingKey === nextKey || paymentAccounts.length === 0 || nextInstallment.dueDate.slice(0, 7) > today().slice(0, 7)}
+                                                        className="self-end rounded-lg bg-[var(--color-primary)] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-wait disabled:opacity-50"
                                                     >
-                                                        {savingKey === nextKey ? "Saving..." : "Record payment"}
+                                                        {savingKey === nextKey ? "Saving..." : paymentAccounts.length ? `Record ${currency(nextOutstanding)}` : "Add an active payment account"}
                                                     </button>
                                                 </form>
                                             </div>
@@ -362,7 +380,7 @@ export default function AdminChitDetails() {
                                                                     <div className="mt-2 space-y-1">
                                                                         {installment.paymentHistory.map((payment, paymentIndex) => (
                                                                             <p key={`${payment.receivedAt}-${paymentIndex}`} className="text-xs text-gray-500">
-                                                                                Received {currency(payment.amount)} on {new Date(payment.receivedAt).toLocaleString("en-IN")}
+                                                                                Received {currency(payment.amount)} on {payment.receivedDate ? dateLabel(payment.receivedDate) : new Date(payment.receivedAt).toLocaleDateString("en-IN")} · Collected by {payment.receivedBy}{payment.paidIntoAccount ? ` · Paid into ${payment.paidIntoAccount}` : payment.paidIntoAccountId ? ` · Paid into ${accountLabel(payment.paidIntoAccountId)}` : ""}
                                                                                 {payment.note ? ` · ${payment.note}` : ""}
                                                                             </p>
                                                                         ))}
