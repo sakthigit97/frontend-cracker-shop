@@ -48,27 +48,23 @@ function SchemeCardSkeleton() {
 interface FormState {
     name: string;
     description: string;
+    addOn: string;
     packageAmount: string;
     discountType: "flat" | "percentage";
     discountValue: string;
-    monthlyAmount: string;
-    joinDeadline: string;
+    tenureMonths: string;
     startDate: string;
-    endDate: string;
-    reminderDate: string;
 }
 
 const emptyForm: FormState = {
     name: "",
     description: "",
+    addOn: "",
     packageAmount: "",
     discountType: "flat",
     discountValue: "0",
-    monthlyAmount: "",
-    joinDeadline: "",
+    tenureMonths: "1",
     startDate: "",
-    endDate: "",
-    reminderDate: "",
 };
 
 export default function AdminChits() {
@@ -111,27 +107,40 @@ export default function AdminChits() {
         const value = form.discountType === "flat" ? discount : amount * discount / 100;
         return Math.max(0, Math.round((amount - value) * 100) / 100);
     }, [form.packageAmount, form.discountType, form.discountValue]);
-    const installmentCount = Number(form.monthlyAmount) > 0
-        ? Math.ceil(payableAmount / Number(form.monthlyAmount))
-        : 0;
-    const finalInstallment = installmentCount > 0
-        ? Math.round(
-            (payableAmount -
-                Number(form.monthlyAmount) * (installmentCount - 1)) * 100
-        ) / 100
-        : 0;
     const today = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Asia/Kolkata",
         year: "numeric",
         month: "2-digit",
         day: "2-digit",
     }).format(new Date());
+    const [todayYear, todayMonth] = today.split("-").map(Number);
+    const joinDeadline = new Date(Date.UTC(todayYear, todayMonth, 0))
+        .toISOString()
+        .slice(0, 10);
+    const minimumStartDate = new Date(Date.UTC(todayYear, todayMonth, 1))
+        .toISOString()
+        .slice(0, 10);
+    const tenureMonths = Number(form.tenureMonths);
+    const monthlyAmount = tenureMonths > 0
+        ? Math.floor((payableAmount / tenureMonths + Number.EPSILON) * 100) / 100
+        : 0;
+    const endDate = form.startDate && tenureMonths > 0
+        ? new Date(Date.UTC(
+            Number(form.startDate.slice(0, 4)),
+            Number(form.startDate.slice(5, 7)) - 1 + tenureMonths - 1,
+            5
+        )).toISOString().slice(0, 10)
+        : "";
+    const startDay = form.startDate ? Number(form.startDate.slice(-2)) : 0;
+    const startDateError = form.startDate && startDay > 2
+        ? "Choose the 1st or 2nd so the reminder can arrive before payment is due on the 5th."
+        : "";
     const filteredSchemes = useMemo(() => {
         const query = search.trim().toLowerCase();
         return schemes.filter((scheme) => {
             const matchesSearch =
                 !query ||
-                `${scheme.name} ${scheme.description ?? ""}`.toLowerCase().includes(query);
+                `${scheme.name} ${scheme.description ?? ""} ${scheme.addOn ?? ""}`.toLowerCase().includes(query);
             const matchesStatus =
                 statusFilter === "All" ||
                 getSchemeStatus(scheme, today) === statusFilter;
@@ -160,10 +169,14 @@ export default function AdminChits() {
         try {
             setSubmitting(true);
             await createChit({
-                ...form,
+                name: form.name,
+                description: form.description,
+                addOn: form.addOn,
                 packageAmount: Number(form.packageAmount),
+                discountType: form.discountType,
                 discountValue: Number(form.discountValue),
-                monthlyAmount: Number(form.monthlyAmount),
+                tenureMonths,
+                startDate: form.startDate,
             });
             setForm(emptyForm);
             showAlert({ type: "success", message: "Chit scheme created successfully." });
@@ -208,6 +221,9 @@ export default function AdminChits() {
                     <label className="text-sm font-medium">Description
                         <input className={fieldClass} maxLength={300} value={form.description} onChange={(event) => updateField("description", event.target.value)} />
                     </label>
+                    <label className="text-sm font-medium">Optional add-on shown to customers
+                        <input className={fieldClass} maxLength={160} placeholder="Free delivery, sweets, etc." value={form.addOn} onChange={(event) => updateField("addOn", event.target.value)} />
+                    </label>
                     <div className="grid grid-cols-[1fr_1fr] gap-3">
                         <label className="text-sm font-medium">Discount type
                             <select className={fieldClass} value={form.discountType} onChange={(event) => updateField("discountType", event.target.value as FormState["discountType"])}>
@@ -219,41 +235,39 @@ export default function AdminChits() {
                             <input className={fieldClass} required type="number" min="0" step="0.01" max={form.discountType === "percentage" ? 100 : undefined} value={form.discountValue} onChange={(event) => updateField("discountValue", event.target.value)} />
                         </label>
                     </div>
-                    <label className="text-sm font-medium">Monthly installment (₹)
-                        <input className={fieldClass} required type="number" min="0.01" step="0.01" value={form.monthlyAmount} onChange={(event) => updateField("monthlyAmount", event.target.value)} />
+                    <label className="text-sm font-medium">Tenure (months)
+                        <select className={fieldClass} required value={form.tenureMonths} onChange={(event) => updateField("tenureMonths", event.target.value)}>
+                            {Array.from({ length: 12 }, (_, index) => index + 1).map((months) => (
+                                <option key={months} value={months}>{months} {months === 1 ? "month" : "months"}</option>
+                            ))}
+                        </select>
                     </label>
                     <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-                        Discounted payable amount: <strong>{currency(payableAmount)}</strong>. The last installment is reduced to the remaining balance.
-                        {installmentCount > 0 && (
-                            <span className="mt-1 block">
-                                Schedule: {installmentCount} installments, final installment {currency(finalInstallment)}.
-                            </span>
-                        )}
+                        Discounted payable amount: <strong>{currency(payableAmount)}</strong>.
+                        <span className="mt-1 block">Monthly installment: <strong>{currency(monthlyAmount)}</strong> for {tenureMonths} months. The final installment is adjusted for rounding.</span>
                     </div>
                 </div>
 
                 <div>
                     <h3 className="mb-3 font-semibold">Scheme dates</h3>
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                        <label className="text-sm font-medium">Join deadline
-                            <input className={fieldClass} required type="date" value={form.joinDeadline} onChange={(event) => updateField("joinDeadline", event.target.value)} />
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        <label className="text-sm font-medium">Join deadline (automatic)
+                            <input className={`${fieldClass} bg-gray-50`} type="date" value={joinDeadline} readOnly />
                         </label>
-                        <label className="text-sm font-medium">First payment date
-                            <input className={fieldClass} required type="date" value={form.startDate} onChange={(event) => updateField("startDate", event.target.value)} />
+                        <label className="text-sm font-medium">Start date
+                            <input className={fieldClass} required type="date" min={minimumStartDate} value={form.startDate} onChange={(event) => updateField("startDate", event.target.value)} />
+                            {startDateError && <span className="mt-1 block text-xs font-normal text-red-600">{startDateError}</span>}
                         </label>
-                        <label className="text-sm font-medium">Planned payment end
-                            <input className={fieldClass} required type="date" value={form.endDate} onChange={(event) => updateField("endDate", event.target.value)} />
-                        </label>
-                        <label className="text-sm font-medium">One-time reminder date
-                            <input className={fieldClass} required type="date" value={form.reminderDate} onChange={(event) => updateField("reminderDate", event.target.value)} />
+                        <label className="text-sm font-medium">Plan end date (automatic)
+                            <input className={`${fieldClass} bg-gray-50`} type="date" value={endDate} readOnly />
                         </label>
                     </div>
                     <p className="mt-2 text-xs text-gray-500">
-                        Members can join before the first payment date. Reminders go to enrolled members with a balance remaining, using the channels enabled in admin settings.
+                        Members can join through the last day of this month. Payments are due on the 5th of each month; choose a start date on the 1st or 2nd to allow time for the reminder.
                     </p>
                 </div>
 
-                <button type="submit" disabled={submitting} className="rounded-lg bg-[var(--color-primary)] px-5 py-2.5 font-semibold text-white disabled:opacity-50">
+                <button type="submit" disabled={submitting || Boolean(startDateError) || !form.startDate} className="rounded-lg bg-[var(--color-primary)] px-5 py-2.5 font-semibold text-white disabled:opacity-50">
                     {submitting ? "Creating..." : "Create scheme"}
                 </button>
             </form>
@@ -335,6 +349,7 @@ export default function AdminChits() {
                         <div className="grid items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-3">
                             {pagedSchemes.map((scheme) => {
                                 const status = getSchemeStatus(scheme, today);
+                                const tenure = scheme.tenureMonths ?? Math.ceil(scheme.payableAmount / scheme.monthlyAmount);
                                 const statusClass = status === "Active"
                                     ? "bg-emerald-50 text-emerald-700 ring-emerald-600/10"
                                     : status === "Upcoming"
@@ -365,6 +380,7 @@ export default function AdminChits() {
                                         {scheme.description && (
                                             <p className="mt-4 line-clamp-2 min-h-10 text-sm leading-5 text-gray-500">{scheme.description}</p>
                                         )}
+                                        {scheme.addOn && <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Perk: {scheme.addOn}</p>}
 
                                         <div className="mt-4 grid grid-cols-2 gap-2">
                                             <div className="rounded-xl bg-gray-50 p-3">
@@ -378,6 +394,10 @@ export default function AdminChits() {
                                             <div className="rounded-xl bg-gray-50 p-3">
                                                 <p className="text-xs text-gray-500">Monthly up to</p>
                                                 <p className="mt-1 truncate font-semibold text-gray-900">{currency(scheme.monthlyAmount)}</p>
+                                            </div>
+                                            <div className="rounded-xl bg-gray-50 p-3">
+                                                <p className="text-xs text-gray-500">Tenure</p>
+                                                <p className="mt-1 truncate font-semibold text-gray-900">{tenure} {tenure === 1 ? "month" : "months"}</p>
                                             </div>
                                             <div className="rounded-xl bg-gray-50 p-3">
                                                 <p className="text-xs text-gray-500">Join deadline</p>

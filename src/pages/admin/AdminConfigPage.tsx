@@ -55,8 +55,8 @@ export default function AdminConfigPage() {
                             : 2,
                     disableGstForTN: res.disableGstForTN || false,
                     isEnableBulkOrder: res.isEnableBulkOrder ?? false,
-                    isChitReminderSMSEnabled:
-                        res.isChitReminderSMSEnabled ?? false,
+                    isChitReminderWhatsAppEnabled:
+                        res.isChitReminderWhatsAppEnabled ?? false,
                     bulkOrderSchemes: (res.bulkOrderSchemes || []).map(
                         (scheme: any) => ({
                             schemeId: scheme.schemeId || "",
@@ -90,6 +90,7 @@ export default function AdminConfigPage() {
                             mobileNumber: account.mobileNumber || "",
                             upiId: account.upiId || "",
                             name: account.name || "",
+                            isActive: account.isActive ?? true,
                         })
                     ),
                     sliderImages: fixedSliderImages,
@@ -740,6 +741,7 @@ export default function AdminConfigPage() {
                     mobileNumber: "",
                     name: "",
                     upiId: "",
+                    isActive: true,
                 },
             ],
         }));
@@ -784,6 +786,7 @@ export default function AdminConfigPage() {
         ) {
             const account = accounts[index];
             const number = index + 1;
+            if (account.isActive === false) continue;
             if (!allowedTypes.includes(account.type)) {
                 showAlert({
                     type: "error",
@@ -935,16 +938,7 @@ export default function AdminConfigPage() {
         return true;
     };
 
-    const removePaymentAccount = (index: number) => {
-        setForm((prev: any) => ({
-            ...prev,
-            paymentAccounts: (
-                prev.paymentAccounts || []
-            ).filter(
-                (_: any, i: number) => i !== index
-            ),
-        }));
-    };
+    const removePaymentAccount = (index: number) => updatePaymentAccount(index, { isActive: form.paymentAccounts[index]?.isActive === false });
 
     const removePackUnit = (index: number) => {
         setForm((prev: any) => ({
@@ -1285,6 +1279,7 @@ export default function AdminConfigPage() {
                 ).map((account: any) => ({
                     id: account.id,
                     type: account.type,
+                    isActive: account.isActive !== false,
 
                     ...(account.type === "BANK"
                         ? {
@@ -1506,7 +1501,7 @@ export default function AdminConfigPage() {
 
                     <div>
                         <p className="text-sm font-semibold mb-3">
-                            SMS / OTP Features
+                            SMS / OTP / Reminder Features
                         </p>
 
                         <div className="grid md:grid-cols-2 gap-3">
@@ -1518,7 +1513,7 @@ export default function AdminConfigPage() {
                                 ["isOrderDispatchSMSEnabled", "Order Dispatch SMS"],
                                 ["isPaidSMSEnabled", "Payment Success SMS"],
                                 ["isCartUpdateSMSEnabled", "Cart Update SMS"],
-                                ["isChitReminderSMSEnabled", "Chit Payment Reminder SMS"],
+                                ["isChitReminderWhatsAppEnabled", "Chit Payment Reminder WhatsApp"],
                             ].map(([key, label]) => (
                                 <label
                                     key={key}
@@ -1539,7 +1534,7 @@ export default function AdminConfigPage() {
                             ))}
                         </div>
                         <p className="mt-3 text-xs text-gray-500">
-                            Chit reminder SMS also requires the general SMS Enabled setting and a configured MSG91 template ID. This option defaults to off.
+                            WhatsApp sending will be enabled after the approved MSG91 template is configured. This setting defaults to off.
                         </p>
                     </div>
 
@@ -2238,7 +2233,7 @@ export default function AdminConfigPage() {
                                             removePaymentAccount(index)
                                         }
                                     >
-                                        Remove
+                                        {account.isActive === false ? "Activate" : "Deactivate"}
                                     </Button>
                                 </div>
 
