@@ -48,21 +48,25 @@ function SchemeCardSkeleton() {
 interface FormState {
     name: string;
     description: string;
-    addOn: string;
     packageAmount: string;
-    discountType: "flat" | "percentage";
-    discountValue: string;
+    perks: PerkDraft[];
     tenureMonths: string;
     startDate: string;
+}
+
+interface PerkDraft {
+    key: string;
+    kind: "benefit" | "discount";
+    label: string;
+    discountType: "flat" | "percentage";
+    discountValue: string;
 }
 
 const emptyForm: FormState = {
     name: "",
     description: "",
-    addOn: "",
     packageAmount: "",
-    discountType: "flat",
-    discountValue: "0",
+    perks: [],
     tenureMonths: "1",
     startDate: "",
 };
@@ -100,47 +104,31 @@ export default function AdminChits() {
         void loadSchemes();
     }, [loadSchemes]);
 
-    const payableAmount = useMemo(() => {
-        const amount = Number(form.packageAmount);
-        const discount = Number(form.discountValue);
-        if (!Number.isFinite(amount) || !Number.isFinite(discount)) return 0;
-        const value = form.discountType === "flat" ? discount : amount * discount / 100;
-        return Math.max(0, Math.round((amount - value) * 100) / 100);
-    }, [form.packageAmount, form.discountType, form.discountValue]);
+    const payableAmount = Math.max(0, Number(form.packageAmount) || 0);
+    const tenureMonths = Number(form.tenureMonths);
     const today = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Asia/Kolkata",
         year: "numeric",
         month: "2-digit",
         day: "2-digit",
     }).format(new Date());
-    const [todayYear, todayMonth] = today.split("-").map(Number);
-    const joinDeadline = new Date(Date.UTC(todayYear, todayMonth, 0))
-        .toISOString()
-        .slice(0, 10);
-    const minimumStartDate = new Date(Date.UTC(todayYear, todayMonth, 1))
-        .toISOString()
-        .slice(0, 10);
-    const tenureMonths = Number(form.tenureMonths);
+    const joinDeadline = form.startDate
+        ? new Date(Date.UTC(Number(form.startDate.slice(0, 4)), Number(form.startDate.slice(5, 7)), 0)).toISOString().slice(0, 10)
+        : "";
     const monthlyAmount = tenureMonths > 0
         ? Math.floor((payableAmount / tenureMonths + Number.EPSILON) * 100) / 100
         : 0;
     const endDate = form.startDate && tenureMonths > 0
-        ? new Date(Date.UTC(
-            Number(form.startDate.slice(0, 4)),
-            Number(form.startDate.slice(5, 7)) - 1 + tenureMonths - 1,
-            5
-        )).toISOString().slice(0, 10)
-        : "";
-    const startDay = form.startDate ? Number(form.startDate.slice(-2)) : 0;
-    const startDateError = form.startDate && startDay > 2
-        ? "Choose the 1st or 2nd so the reminder can arrive before payment is due on the 5th."
+        ? tenureMonths === 1
+            ? joinDeadline
+            : new Date(Date.UTC(Number(form.startDate.slice(0, 4)), Number(form.startDate.slice(5, 7)) - 1 + tenureMonths - 1, 5)).toISOString().slice(0, 10)
         : "";
     const filteredSchemes = useMemo(() => {
         const query = search.trim().toLowerCase();
         return schemes.filter((scheme) => {
             const matchesSearch =
                 !query ||
-                `${scheme.name} ${scheme.description ?? ""} ${scheme.addOn ?? ""}`.toLowerCase().includes(query);
+                `${scheme.name} ${scheme.description ?? ""} ${scheme.addOn ?? ""} ${(scheme.perks ?? []).map((perk) => perk.label).join(" ")}`.toLowerCase().includes(query);
             const matchesStatus =
                 statusFilter === "All" ||
                 getSchemeStatus(scheme, today) === statusFilter;
@@ -164,17 +152,47 @@ export default function AdminChits() {
         setForm((current) => ({ ...current, [key]: value }));
     };
 
+    const addPerk = () => {
+        setForm((current) => ({
+            ...current,
+            perks: [...current.perks, {
+                key: `perk-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                kind: "benefit",
+                label: "",
+                discountType: "flat",
+                discountValue: "",
+            }],
+        }));
+    };
+
+    const updatePerk = (key: string, patch: Partial<PerkDraft>) => {
+        setForm((current) => ({
+            ...current,
+            perks: current.perks.map((perk) => perk.key === key ? { ...perk, ...patch } : perk),
+        }));
+    };
+
     const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         try {
             setSubmitting(true);
+            const perks: NonNullable<Parameters<typeof createChit>[0]["perks"]> = [];
+            form.perks.forEach((perk) => {
+                if (perk.kind === "benefit") {
+                    const label = perk.label.trim();
+                    if (label) perks.push({ kind: "benefit", label });
+                    return;
+                }
+                const value = Number(perk.discountValue);
+                if (Number.isFinite(value) && value > 0) {
+                    perks.push({ kind: "discount", discountType: perk.discountType, discountValue: value });
+                }
+            });
             await createChit({
                 name: form.name,
                 description: form.description,
-                addOn: form.addOn,
+                perks,
                 packageAmount: Number(form.packageAmount),
-                discountType: form.discountType,
-                discountValue: Number(form.discountValue),
                 tenureMonths,
                 startDate: form.startDate,
             });
@@ -221,19 +239,38 @@ export default function AdminChits() {
                     <label className="text-sm font-medium">Description
                         <input className={fieldClass} maxLength={300} value={form.description} onChange={(event) => updateField("description", event.target.value)} />
                     </label>
-                    <label className="text-sm font-medium">Optional add-on shown to customers
-                        <input className={fieldClass} maxLength={160} placeholder="Free delivery, sweets, etc." value={form.addOn} onChange={(event) => updateField("addOn", event.target.value)} />
-                    </label>
-                    <div className="grid grid-cols-[1fr_1fr] gap-3">
-                        <label className="text-sm font-medium">Discount type
-                            <select className={fieldClass} value={form.discountType} onChange={(event) => updateField("discountType", event.target.value as FormState["discountType"])}>
-                                <option value="flat">Flat amount</option>
-                                <option value="percentage">Percentage</option>
-                            </select>
-                        </label>
-                        <label className="text-sm font-medium">Discount
-                            <input className={fieldClass} required type="number" min="0" step="0.01" max={form.discountType === "percentage" ? 100 : undefined} value={form.discountValue} onChange={(event) => updateField("discountValue", event.target.value)} />
-                        </label>
+                    <div className="space-y-3 rounded-xl border border-gray-200 p-4 md:col-span-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 className="font-semibold text-gray-900">Scheme perks</h3>
+                                <p className="text-xs font-normal text-gray-500">Add benefit text or a flat/percentage discount. Customers must choose one when joining.</p>
+                            </div>
+                            <button type="button" onClick={addPerk} disabled={form.perks.length >= 10} className="rounded-lg border border-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-[var(--color-primary)] disabled:opacity-40">+ Add perk</button>
+                        </div>
+                        {form.perks.length === 0 ? <p className="text-sm text-gray-500">No perks added. Click “Add perk” to offer optional benefits.</p> : form.perks.map((perk, index) => (
+                            <div key={perk.key} className="grid gap-3 rounded-lg bg-gray-50 p-3 sm:grid-cols-[160px_minmax(0,1fr)_auto] sm:items-end">
+                                <label className="text-sm font-medium">Perk type
+                                    <select className={fieldClass} value={perk.kind} onChange={(event) => updatePerk(perk.key, { kind: event.target.value as PerkDraft["kind"] })}>
+                                        <option value="benefit">Benefit text</option>
+                                        <option value="discount">Discount</option>
+                                    </select>
+                                </label>
+                                {perk.kind === "benefit" ? <label className="text-sm font-medium">Benefit
+                                    <input className={fieldClass} required maxLength={160} placeholder="Free delivery within Tamil Nadu" value={perk.label} onChange={(event) => updatePerk(perk.key, { label: event.target.value })} />
+                                </label> : <div className="grid gap-3 sm:grid-cols-[1fr_1fr]">
+                                    <label className="text-sm font-medium">Discount type
+                                        <select className={fieldClass} value={perk.discountType} onChange={(event) => updatePerk(perk.key, { discountType: event.target.value as PerkDraft["discountType"] })}>
+                                            <option value="flat">Flat amount</option>
+                                            <option value="percentage">Percentage</option>
+                                        </select>
+                                    </label>
+                                    <label className="text-sm font-medium">Discount value
+                                        <input className={fieldClass} required type="number" min="0.01" step="0.01" max={perk.discountType === "percentage" ? 99.99 : undefined} value={perk.discountValue} onChange={(event) => updatePerk(perk.key, { discountValue: event.target.value })} />
+                                    </label>
+                                </div>}
+                                <button type="button" onClick={() => setForm((current) => ({ ...current, perks: current.perks.filter((item) => item.key !== perk.key) }))} aria-label={`Remove perk ${index + 1}`} className="rounded-lg px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Remove</button>
+                            </div>
+                        ))}
                     </div>
                     <label className="text-sm font-medium">Tenure (months)
                         <select className={fieldClass} required value={form.tenureMonths} onChange={(event) => updateField("tenureMonths", event.target.value)}>
@@ -243,8 +280,9 @@ export default function AdminChits() {
                         </select>
                     </label>
                     <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-                        Discounted payable amount: <strong>{currency(payableAmount)}</strong>.
+                        Base payable amount: <strong>{currency(payableAmount)}</strong>.
                         <span className="mt-1 block">Monthly installment: <strong>{currency(monthlyAmount)}</strong> for {tenureMonths} months. The final installment is adjusted for rounding.</span>
+                        <span className="mt-1 block">Monthly installments use the full package amount. A selected discount is applied to the final installment only when every installment was received on time.</span>
                     </div>
                 </div>
 
@@ -255,19 +293,18 @@ export default function AdminChits() {
                             <input className={`${fieldClass} bg-gray-50`} type="date" value={joinDeadline} readOnly />
                         </label>
                         <label className="text-sm font-medium">Start date
-                            <input className={fieldClass} required type="date" min={minimumStartDate} value={form.startDate} onChange={(event) => updateField("startDate", event.target.value)} />
-                            {startDateError && <span className="mt-1 block text-xs font-normal text-red-600">{startDateError}</span>}
+                            <input className={fieldClass} required type="date" value={form.startDate} onChange={(event) => updateField("startDate", event.target.value)} />
                         </label>
                         <label className="text-sm font-medium">Plan end date (automatic)
                             <input className={`${fieldClass} bg-gray-50`} type="date" value={endDate} readOnly />
                         </label>
                     </div>
                     <p className="mt-2 text-xs text-gray-500">
-                        Members can join through the last day of this month. Payments are due on the 5th of each month; choose a start date on the 1st or 2nd to allow time for the reminder.
+                        Members can join through the last day of the start month. The first payment is due at month end; later payments are due on the 5th, with reminders from the second payment month.
                     </p>
                 </div>
 
-                <button type="submit" disabled={submitting || Boolean(startDateError) || !form.startDate} className="rounded-lg bg-[var(--color-primary)] px-5 py-2.5 font-semibold text-white disabled:opacity-50">
+                <button type="submit" disabled={submitting || !form.startDate} className="rounded-lg bg-[var(--color-primary)] px-5 py-2.5 font-semibold text-white disabled:opacity-50">
                     {submitting ? "Creating..." : "Create scheme"}
                 </button>
             </form>
@@ -366,9 +403,11 @@ export default function AdminChits() {
                                                 <div className="min-w-0">
                                                     <h3 className="truncate font-semibold text-gray-900" title={scheme.name}>{scheme.name}</h3>
                                                     <p className="mt-0.5 text-xs text-gray-500">
-                                                        {scheme.discountType === "percentage"
-                                                            ? `${scheme.discountValue}% discount`
-                                                            : `${currency(scheme.discountValue)} discount`}
+                                        {scheme.perks
+                                            ? `${scheme.perks.length} customer perk${scheme.perks.length === 1 ? "" : "s"}`
+                                            : scheme.discountType === "percentage"
+                                                ? `${scheme.discountValue}% final installment discount`
+                                                : `${currency(scheme.discountValue)} final installment discount`}
                                                     </p>
                                                 </div>
                                             </div>
@@ -380,7 +419,7 @@ export default function AdminChits() {
                                         {scheme.description && (
                                             <p className="mt-4 line-clamp-2 min-h-10 text-sm leading-5 text-gray-500">{scheme.description}</p>
                                         )}
-                                        {scheme.addOn && <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Perk: {scheme.addOn}</p>}
+                                        {(scheme.perks?.length ?? 0) > 0 ? <div className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800"><p className="font-semibold">Customer perk options</p><ul className="mt-1 list-inside list-disc">{scheme.perks?.map((perk) => <li key={perk.id}>{perk.label}</li>)}</ul></div> : scheme.addOn && <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Perk: {scheme.addOn}</p>}
 
                                         <div className="mt-4 grid grid-cols-2 gap-2">
                                             <div className="rounded-xl bg-gray-50 p-3">
