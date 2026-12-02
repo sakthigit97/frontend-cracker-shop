@@ -14,7 +14,7 @@ import { useAlert } from "../store/alert.store";
 import {
     joinChit,
 } from "../services/chit.api";
-import type { ChitScheme } from "../types/chit";
+import type { ChitScheme, MyChit } from "../types/chit";
 import { useChitStore } from "../store/chit.store";
 
 const currency = (amount: number) =>
@@ -38,6 +38,19 @@ const today = () => {
     return `${datePart("year")}-${datePart("month")}-${datePart("day")}`;
 };
 const PAGE_SIZE = 6;
+
+function installmentPaidOnTime(installment: MyChit["member"]["installments"][number]) {
+    const dates = (installment.paymentHistory ?? [])
+        .map((payment) => payment.receivedDate || payment.receivedAt?.slice(0, 10))
+        .filter((date): date is string => Boolean(date))
+        .sort();
+    return installment.status === "paid" && dates.length > 0 && dates[dates.length - 1] <= installment.dueDate;
+}
+
+function finalDiscountEligible(member: MyChit["member"], asOf: string) {
+    const final = member.installments.at(-1);
+    return Boolean(final && member.discountAmount && asOf <= final.dueDate && member.installments.slice(0, -1).every(installmentPaidOnTime));
+}
 
 function ChitCardSkeleton() {
     return (
@@ -65,6 +78,7 @@ export default function Chits() {
     const [page, setPage] = useState(1);
     const [openHistory, setOpenHistory] = useState<string | null>(null);
     const [quantities, setQuantities] = useState<Record<string, number>>({});
+    const [perkSelections, setPerkSelections] = useState<Record<string, string>>({});
     const hasLoadedChits = useRef(false);
 
     const load = useCallback(async (force = false) => {
@@ -105,10 +119,10 @@ export default function Chits() {
     );
     const currentDay = today();
 
-    const handleJoin = async (scheme: ChitScheme) => {
+    const handleJoin = async (scheme: ChitScheme, perkId?: string) => {
         try {
             setJoiningId(scheme.chitId);
-            await joinChit(scheme.chitId, quantities[scheme.chitId] ?? 1);
+            await joinChit(scheme.chitId, quantities[scheme.chitId] ?? 1, perkId);
             showAlert({ type: "success", message: `You joined ${scheme.name}.` });
             await load(true);
         } catch (error) {
@@ -183,7 +197,7 @@ export default function Chits() {
                             <div>
                                 <h2 className="text-xl font-semibold text-gray-900">Current & upcoming schemes</h2>
                                 <p className="mt-1 text-sm text-gray-500">
-                                    Join a plan before its payment start date.
+                                    Join by the scheme deadline and choose one available perk.
                                 </p>
                             </div>
                             {available.length > 0 && (
@@ -203,6 +217,10 @@ export default function Chits() {
                                 </label>
                             )}
                         </div>
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
+                            <p><strong>Payment and benefit terms:</strong> The first month is an exception: you may pay on any date up to that month’s deadline. After that, installments are due by the 5th of each month; reminders are sent on the 3rd.</p>
+                            <p className="mt-1">A selected discount is applied only to the final installment, and only if every installment was received by its due date. Until then, monthly installments remain based on the full package amount. If a payment is late, the discount is not available. If you leave the scheme before completion, paid amounts are not refunded in cash; settlement is provided as crackers.</p>
+                        </div>
                         {available.length === 0 ? (
                             <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-6 py-10 text-center">
                                 <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-amber-700">
@@ -220,15 +238,28 @@ export default function Chits() {
                                 <div className="grid items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-3">
                                     {pagedSchemes.map((scheme) => {
                                         const alreadyJoined = joinedIds.has(scheme.chitId);
-                                        const canJoin = scheme.joinDeadline >= currentDay &&
-                                            scheme.startDate > currentDay;
+                                        const canJoin = scheme.joinDeadline >= currentDay && scheme.endDate >= currentDay;
+                                        const perks = scheme.perks;
+                                        const selectedPerkId = perkSelections[scheme.chitId] ?? (perks?.length === 1 ? perks[0].id : "");
+                                        const selectedPerk = perks?.find((perk) => perk.id === selectedPerkId);
+                                        const baseAmount = perks ? scheme.packageAmount : scheme.payableAmount;
+                                        const selectedDiscount = selectedPerk?.kind === "discount"
+                                            ? selectedPerk.discountType === "percentage"
+                                                ? scheme.packageAmount * Number(selectedPerk.discountValue ?? 0) / 100
+                                                : Number(selectedPerk.discountValue ?? 0)
+                                            : 0;
+                                        const payablePerUnit = baseAmount;
                                         const installmentCount = scheme.tenureMonths || Math.ceil(
-                                            scheme.payableAmount / scheme.monthlyAmount
+                                            baseAmount / scheme.monthlyAmount
                                         );
+                                        const quantity = quantities[scheme.chitId] ?? 1;
+                                        const selectedTotal = payablePerUnit * quantity;
+                                        const selectedMonthly = Math.floor((selectedTotal / installmentCount + Number.EPSILON) * 100) / 100;
                                         const finalInstallment = Math.round(
-                                            (scheme.payableAmount -
-                                                scheme.monthlyAmount * (installmentCount - 1)) * 100
-                                        ) / 100 * (quantities[scheme.chitId] ?? 1);
+                                            (selectedTotal - selectedMonthly * (installmentCount - 1)) * 100
+                                        ) / 100;
+                                        const finalDiscount = selectedDiscount * quantity;
+                                        const perkRequired = Boolean(perks && perks.length > 1 && !selectedPerkId);
                                         return (
                                             <article key={scheme.chitId} className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
                                                 <div className="h-1.5 bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500" />
@@ -241,32 +272,30 @@ export default function Chits() {
                                                             <div className="min-w-0">
                                                                 <h3 className="truncate font-semibold text-gray-900" title={scheme.name}>{scheme.name}</h3>
                                                                 <p className="mt-0.5 text-xs text-gray-500">
-                                                                    {scheme.discountType === "percentage"
-                                                                        ? `${scheme.discountValue}% savings`
-                                                                        : `${currency(scheme.discountValue)} savings`}
+                                                                    {perks ? `${perks.length} perk${perks.length === 1 ? "" : "s"} available` : scheme.discountValue > 0 ? "Discount included" : "Monthly savings plan"}
                                                                 </p>
                                                             </div>
                                                         </div>
                                                         <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${canJoin ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-600"}`}>
-                                                            {canJoin ? "Open" : "Started"}
+                                                            {canJoin ? "Joining open" : "Joining closed"}
                                                         </span>
                                                     </div>
                                                     <p className="mt-4 line-clamp-2 min-h-10 text-sm leading-5 text-gray-500">
                                                         {scheme.description || "A flexible monthly payment plan with a special scheme discount."}
                                                     </p>
-                                                    {scheme.addOn && <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Perk: {scheme.addOn}</p>}
+                                                    {perks && perks.length > 0 && <div className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800"><p className="font-semibold">Choose one perk</p>{perks.length === 1 ? <p className="mt-1">{perks[0].label} (selected automatically)</p> : <select aria-label={`Choose a perk for ${scheme.name}`} className="mt-2 w-full rounded-md border border-emerald-200 bg-white px-2 py-2" value={selectedPerkId} onChange={(event) => setPerkSelections((state) => ({ ...state, [scheme.chitId]: event.target.value }))}><option value="">Choose a perk</option>{perks.map((perk) => <option key={perk.id} value={perk.id}>{perk.label}</option>)}</select>}{selectedPerk?.kind === "discount" ? <p className="mt-2 text-xs">This discount is deducted from your final installment only if every monthly payment is received by its due date.</p> : selectedPerk ? <p className="mt-2 text-xs">This perk is available only if every monthly payment is received by its due date.</p> : <p className="mt-2 text-xs">Your selected perk is available only when every monthly payment is received by its due date.</p>}</div>}
                                                     <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
                                                         <div className="rounded-xl bg-gray-50 p-3">
                                                             <span className="block text-xs text-gray-500">Package</span>
                                                             <strong className="mt-1 block truncate text-gray-800">{currency(scheme.packageAmount)}</strong>
                                                         </div>
                                                         <div className="rounded-xl bg-amber-50 p-3">
-                                                            <span className="block text-xs text-amber-800">Your total</span>
-                                                            <strong className="mt-1 block truncate text-amber-950">{currency(scheme.payableAmount * (quantities[scheme.chitId] ?? 1))}</strong>
+                                                            <span className="block text-xs text-amber-800">Package total</span>
+                                                            <strong className="mt-1 block truncate text-amber-950">{currency(selectedTotal)}</strong>
                                                         </div>
                                                         <div className="rounded-xl bg-gray-50 p-3">
                                                             <span className="block text-xs text-gray-500">Monthly up to</span>
-                                                            <strong className="mt-1 block truncate text-gray-800">{currency(scheme.monthlyAmount * (quantities[scheme.chitId] ?? 1))}</strong>
+                                                            <strong className="mt-1 block truncate text-gray-800">{currency(selectedMonthly)}</strong>
                                                         </div>
                                                         <div className="rounded-xl bg-gray-50 p-3">
                                                             <span className="block text-xs text-gray-500">Payment period</span>
@@ -278,7 +307,7 @@ export default function Chits() {
                                                     </label>}
                                                     <div className="mt-3 flex items-start justify-between gap-2 rounded-xl border border-gray-100 px-3 py-2.5 text-xs">
                                                         <span className="text-gray-500">Final installment</span>
-                                                        <strong className="text-gray-800">{currency(finalInstallment)}</strong>
+                                                        <strong className="text-gray-800">{currency(finalInstallment)}{finalDiscount > 0 ? ` (could be ${currency(Math.max(0, finalInstallment - finalDiscount))} with on-time payments)` : ""}</strong>
                                                     </div>
                                                     <div className="mt-4 space-y-2 text-xs text-gray-500">
                                                         <div className="flex items-center justify-between gap-2">
@@ -296,8 +325,8 @@ export default function Chits() {
                                                     </div>
                                                     <button
                                                         type="button"
-                                                        disabled={alreadyJoined || !canJoin || joiningId === scheme.chitId}
-                                                        onClick={() => void handleJoin(scheme)}
+                                                        disabled={alreadyJoined || !canJoin || joiningId === scheme.chitId || perkRequired}
+                                                        onClick={() => void handleJoin(scheme, selectedPerkId || undefined)}
                                                         className="mt-auto w-full rounded-xl bg-[var(--color-primary)] px-4 py-3 font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-500"
                                                     >
                                                         {alreadyJoined
@@ -305,7 +334,7 @@ export default function Chits() {
                                                             : joiningId === scheme.chitId
                                                                 ? "Joining..."
                                                                 : canJoin
-                                                                    ? "Join this scheme"
+                                                                    ? perkRequired ? "Choose a perk to join" : "Join this scheme"
                                                                     : "Joining closed"}
                                                     </button>
                                                 </div>
@@ -354,13 +383,15 @@ export default function Chits() {
                         ) : (
                             <div className="grid items-start gap-4 xl:grid-cols-2">
                                 {myChits.map(({ member, scheme }) => {
-                                    const remaining = Math.max(0, member.payableAmount - member.totalPaid);
                                     const nextInstallment = member.installments.find(
                                         (installment) => installment.status !== "paid"
                                     );
                                     const eligibleDueDate = member.installments.find((item) => item.status !== "paid" && item.dueDate.slice(0, 7) <= currentDay.slice(0, 7))?.dueDate;
-                                    const progress = member.payableAmount > 0
-                                        ? Math.min(100, Math.round(member.totalPaid / member.payableAmount * 100))
+                                    const finalDiscount = finalDiscountEligible(member, currentDay) ? member.discountAmount ?? 0 : 0;
+                                    const effectivePayableAmount = Math.max(0, member.payableAmount - (nextInstallment?.dueDate === member.installments.at(-1)?.dueDate ? finalDiscount : 0));
+                                    const remaining = Math.max(0, effectivePayableAmount - member.totalPaid);
+                                    const progress = effectivePayableAmount > 0
+                                        ? Math.min(100, Math.round(member.totalPaid / effectivePayableAmount * 100))
                                         : 0;
                                     const historyOpen = openHistory === member.chitId;
                                     return (
@@ -374,6 +405,8 @@ export default function Chits() {
                                                         <p className="mt-1 text-xs text-gray-500">
                                                             Joined {new Date(member.joinedAt).toLocaleDateString("en-IN")} · Quantity {member.quantity ?? 1}
                                                         </p>
+                                                        {member.selectedPerkLabel && <p className="mt-1 text-xs font-medium text-emerald-700">Selected perk: {member.selectedPerkLabel}</p>}
+                                                        {finalDiscount > 0 && <p className="mt-1 text-xs text-emerald-700">On-time final installment discount: {currency(finalDiscount)}</p>}
                                                     </div>
                                                     {remaining === 0 ? (
                                                         <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
@@ -393,7 +426,7 @@ export default function Chits() {
                                                 <div className="mt-5 grid grid-cols-3 gap-2">
                                                     <div className="rounded-xl bg-gray-50 p-3">
                                                         <p className="text-[11px] text-gray-500">Total</p>
-                                                        <p className="mt-1 truncate text-sm font-bold text-gray-900">{currency(member.payableAmount)}</p>
+                                                        <p className="mt-1 truncate text-sm font-bold text-gray-900">{currency(effectivePayableAmount)}</p>
                                                     </div>
                                                     <div className="rounded-xl bg-emerald-50 p-3">
                                                         <p className="text-[11px] text-emerald-700">Paid</p>
@@ -431,7 +464,7 @@ export default function Chits() {
                                                             </span>
                                                         </div>
                                                         <p className="mt-2 text-lg font-bold text-gray-900">
-                                                            {currency(nextInstallment.amount - nextInstallment.paidAmount)}
+                                                            {currency(nextInstallment.amount - nextInstallment.paidAmount - (nextInstallment.discountApplied ?? 0) - (nextInstallment.dueDate === member.installments.at(-1)?.dueDate ? finalDiscount : 0))}
                                                             <span className="ml-1 text-xs font-normal text-gray-500">remaining this month</span>
                                                         </p>
                                                     </div>
@@ -459,7 +492,7 @@ export default function Chits() {
                                                                         </span>
                                                                     </div>
                                                                     <p className="mt-1 text-xs text-gray-500">
-                                                                        {currency(installment.paidAmount)} / {currency(installment.amount)}
+                                                                        {currency(installment.paidAmount)} collected{installment.discountApplied ? ` + ${currency(installment.discountApplied)} discount` : ""} / {currency(installment.amount)}
                                                                     </p>
                                                                     {installment.paymentHistory.map((payment, index) => (
                                                                         <p key={`${payment.receivedAt}-${index}`} className="mt-2 border-t border-gray-200 pt-2 text-xs text-gray-500">

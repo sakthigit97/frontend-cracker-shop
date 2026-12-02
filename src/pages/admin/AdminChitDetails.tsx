@@ -33,6 +33,32 @@ const today = () => {
     return `${datePart("year")}-${datePart("month")}-${datePart("day")}`;
 };
 
+function countOverdueMonths(member: ChitMember, asOf: string) {
+    return member.installments.slice(1).filter((installment) => {
+        if (installment.status === "paid") {
+            const dates = (installment.paymentHistory ?? [])
+                .map((payment) => payment.receivedDate || payment.receivedAt?.slice(0, 10))
+                .filter((date): date is string => Boolean(date))
+                .sort();
+            return dates.length > 0 && dates[dates.length - 1] > installment.dueDate;
+        }
+        return installment.dueDate < asOf;
+    }).length;
+}
+
+function installmentPaidOnTime(installment: ChitMember["installments"][number]) {
+    const dates = (installment.paymentHistory ?? [])
+        .map((payment) => payment.receivedDate || payment.receivedAt?.slice(0, 10))
+        .filter((date): date is string => Boolean(date))
+        .sort();
+    return installment.status === "paid" && dates.length > 0 && dates[dates.length - 1] <= installment.dueDate;
+}
+
+function finalDiscountEligible(member: ChitMember, receivedDate?: string) {
+    const final = member.installments.at(-1);
+    return Boolean(final && (member.discountAmount ?? 0) > 0 && member.installments.slice(0, -1).every(installmentPaidOnTime) && (!receivedDate || receivedDate <= final.dueDate));
+}
+
 export default function AdminChitDetails() {
     const { chitId = "" } = useParams();
     const navigate = useNavigate();
@@ -86,7 +112,10 @@ export default function AdminChitDetails() {
         installment: ChitMember["installments"][number],
         key: string
     ) => {
-        const amount = installment.amount - installment.paidAmount;
+        const discount = installment.dueDate === member.installments.at(-1)?.dueDate && finalDiscountEligible(member, receivedDates[key] || today())
+            ? member.discountAmount ?? 0
+            : 0;
+        const amount = installment.amount - installment.paidAmount - (installment.discountApplied ?? 0) - discount;
         try {
             setSavingKey(key);
             const updatedMember: ChitMember = await recordChitPayment(chitId, member.userId, {
@@ -97,7 +126,7 @@ export default function AdminChitDetails() {
                 paidIntoAccountId: accountIds[key] || "",
             });
             const payoutCredited = updatedMember.installments.every(
-                (item) => item.status === "paid" && item.paidAmount >= item.amount
+                (item) => item.status === "paid" && item.paidAmount + (item.discountApplied ?? 0) >= item.amount
             );
             showAlert({
                 type: "success",
@@ -193,7 +222,7 @@ export default function AdminChitDetails() {
                         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                             <div>
                                 <h2 className="text-xl font-semibold text-gray-900">Joined members</h2>
-                                <p className="mt-1 text-sm text-gray-500">Review installment progress and record payments.</p>
+                                <p className="mt-1 text-sm text-gray-500">Review installment progress and record payments. Overdue months exclude the first-month exception; later dues count if unpaid after the 5th or received after the 5th.</p>
                             </div>
                             <div className="flex flex-col gap-2 sm:flex-row">
                                 <label className="relative block sm:w-72">
@@ -224,15 +253,20 @@ export default function AdminChitDetails() {
                                 No members match that search.
                             </div>
                         ) : filteredMembers.map((member) => {
-                            const remaining = Math.max(0, member.payableAmount - member.totalPaid);
                             const nextInstallment = member.installments.find(
                                 (installment) => installment.status !== "paid"
                             );
-                            const progress = member.payableAmount > 0
-                                ? Math.min(100, Math.round(member.totalPaid / member.payableAmount * 100))
+                            const selectedReceivedDate = nextInstallment ? receivedDates[`${member.userId}:${nextInstallment.dueDate}`] || today() : today();
+                            const nextDiscount = nextInstallment?.dueDate === member.installments.at(-1)?.dueDate && finalDiscountEligible(member, selectedReceivedDate)
+                                ? member.discountAmount ?? 0
                                 : 0;
+                            const effectivePayableAmount = Math.max(0, member.payableAmount - nextDiscount);
+                            const remaining = Math.max(0, effectivePayableAmount - member.totalPaid);
                             const nextOutstanding = nextInstallment
-                                ? nextInstallment.amount - nextInstallment.paidAmount
+                                ? nextInstallment.amount - nextInstallment.paidAmount - (nextInstallment.discountApplied ?? 0) - nextDiscount
+                                : 0;
+                            const progress = effectivePayableAmount > 0
+                                ? Math.min(100, Math.round(member.totalPaid / effectivePayableAmount * 100))
                                 : 0;
                             const nextKey = nextInstallment
                                 ? `${member.userId}:${nextInstallment.dueDate}`
@@ -240,6 +274,7 @@ export default function AdminChitDetails() {
                             const isOverdue = Boolean(
                                 nextInstallment && nextInstallment.dueDate < today()
                             );
+                            const overdueMonths = countOverdueMonths(member, today());
                             const eligibleMonth = member.installments.find((item) => item.status !== "paid" && item.dueDate.slice(0, 7) <= today().slice(0, 7))?.dueDate;
                             return (
                                 <article key={member.userId} className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
@@ -252,12 +287,13 @@ export default function AdminChitDetails() {
                                                 <div className="min-w-0">
                                                     <h3 className="truncate font-semibold text-gray-900">{member.name || "Customer"}</h3>
                                                     <p className="mt-0.5 text-sm text-gray-500">{member.phone}</p>
+                                                    {member.selectedPerkLabel && <p className="mt-1 text-xs font-medium text-emerald-700">Selected perk: {member.selectedPerkLabel}</p>}
                                                     <p className="mt-1 text-xs text-gray-400">
                                                         Joined {new Date(member.joinedAt).toLocaleDateString("en-IN")} · Quantity {member.quantity ?? 1}
                                                     </p>
                                                 </div>
                                             </div>
-                                            <div className="grid grid-cols-2 gap-2 sm:min-w-64">
+                                            <div className="grid grid-cols-3 gap-2 sm:min-w-80">
                                                 <div className="rounded-xl bg-emerald-50 px-3 py-2">
                                                     <p className="text-xs text-emerald-700">Paid</p>
                                                     <p className="mt-0.5 font-semibold text-emerald-900">{currency(member.totalPaid)}</p>
@@ -265,6 +301,10 @@ export default function AdminChitDetails() {
                                                 <div className={`rounded-xl px-3 py-2 ${remaining > 0 ? "bg-amber-50" : "bg-gray-100"}`}>
                                                     <p className={`text-xs ${remaining > 0 ? "text-amber-700" : "text-gray-500"}`}>Remaining</p>
                                                     <p className={`mt-0.5 font-semibold ${remaining > 0 ? "text-amber-950" : "text-gray-700"}`}>{currency(remaining)}</p>
+                                                </div>
+                                                <div className={`rounded-xl px-3 py-2 ${overdueMonths > 0 ? "bg-rose-50" : "bg-gray-100"}`}>
+                                                    <p className={`text-xs ${overdueMonths > 0 ? "text-rose-700" : "text-gray-500"}`}>Overdue months</p>
+                                                    <p className={`mt-0.5 font-semibold ${overdueMonths > 0 ? "text-rose-900" : "text-gray-700"}`}>{overdueMonths}</p>
                                                 </div>
                                             </div>
                                         </div>
@@ -304,6 +344,7 @@ export default function AdminChitDetails() {
                                                         </div>
                                                         <p className="mt-1 text-sm text-gray-600">
                                                             {currency(nextOutstanding)} remaining of {currency(nextInstallment.amount)}
+                                                            {nextDiscount > 0 ? ` (includes ${currency(nextDiscount)} on-time discount)` : ""}
                                                         </p>
                                                     </div>
                                                     <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-700">
@@ -361,7 +402,7 @@ export default function AdminChitDetails() {
                                             </summary>
                                             <div className="space-y-2 border-t border-gray-100 p-3 sm:p-4">
                                                 {member.installments.map((installment) => {
-                                                    const outstanding = installment.amount - installment.paidAmount;
+                                                    const outstanding = installment.amount - installment.paidAmount - (installment.discountApplied ?? 0);
                                                     const overdue = installment.status !== "paid" && installment.dueDate < today();
                                                     return (
                                                         <div key={installment.dueDate} className="rounded-lg bg-gray-50 p-3 sm:flex sm:items-start sm:justify-between sm:gap-4">
@@ -373,7 +414,7 @@ export default function AdminChitDetails() {
                                                                     </span>
                                                                 </div>
                                                                 <p className="mt-1 text-xs text-gray-500">
-                                                                    {currency(installment.paidAmount)} paid of {currency(installment.amount)}
+                                                                    {currency(installment.paidAmount)} collected{installment.discountApplied ? ` + ${currency(installment.discountApplied)} discount` : ""} of {currency(installment.amount)}
                                                                     {outstanding > 0 ? ` · ${currency(outstanding)} remaining` : ""}
                                                                 </p>
                                                                 {installment.paymentHistory.length > 0 ? (

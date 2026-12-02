@@ -2,6 +2,7 @@ export interface ChitInstallment {
     dueDate: string;
     amount: number;
     paidAmount: number;
+    discountApplied?: number;
     status: "pending" | "partial" | "paid";
     paymentHistory: {
         amount: number;
@@ -14,11 +15,20 @@ export interface ChitInstallment {
     }[];
 }
 
+export interface ChitPerk {
+    id: string;
+    label: string;
+    kind: "benefit" | "discount";
+    discountType?: "flat" | "percentage";
+    discountValue?: number;
+}
+
 export interface ChitScheme {
     chitId: string;
     name: string;
     description?: string;
     addOn?: string;
+    perks?: ChitPerk[];
     packageAmount: number;
     discountType: "flat" | "percentage";
     discountValue: number;
@@ -40,6 +50,9 @@ export interface ChitMember {
     email?: string;
     joinedAt: string;
     quantity?: number;
+    selectedPerkId?: string;
+    selectedPerkLabel?: string;
+    discountAmount?: number;
     payableAmount: number;
     totalPaid: number;
     installments: ChitInstallment[];

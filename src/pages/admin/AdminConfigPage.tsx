@@ -1534,7 +1534,7 @@ export default function AdminConfigPage() {
                             ))}
                         </div>
                         <p className="mt-3 text-xs text-gray-500">
-                            WhatsApp sending will be enabled after the approved MSG91 template is configured. This setting defaults to off.
+                            When enabled, the scheduled chit reminder uses the configured MSG91 WhatsApp template. This setting defaults to off.
                         </p>
                     </div>
 

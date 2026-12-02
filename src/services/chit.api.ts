@@ -11,10 +11,10 @@ export function listMyChits(): Promise<MyChit[]> {
     return apiFetch("/chits/mine", {}, API_BASE_URL);
 }
 
-export function joinChit(chitId: string, quantity = 1) {
+export function joinChit(chitId: string, quantity = 1, perkId?: string) {
     return apiFetch(`/chits/${encodeURIComponent(chitId)}/join`, {
         method: "POST",
-        body: JSON.stringify({ quantity }),
+        body: JSON.stringify({ quantity, ...(perkId ? { perkId } : {}) }),
     }, API_BASE_URL);
 }
 
@@ -26,11 +26,17 @@ export function createChit(payload: {
     name: string;
     description: string;
     packageAmount: number;
-    discountType: "flat" | "percentage";
-    discountValue: number;
+    discountType?: "flat" | "percentage";
+    discountValue?: number;
     tenureMonths: number;
     startDate: string;
     addOn?: string;
+    perks?: {
+        kind: "benefit" | "discount";
+        label?: string;
+        discountType?: "flat" | "percentage";
+        discountValue?: number;
+    }[];
 }): Promise<ChitScheme> {
     return apiFetch("/admin/chits", {
         method: "POST",
