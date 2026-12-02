@@ -219,13 +219,13 @@ export default function AdminChitDetails() {
                     </section>
 
                     <section className="space-y-4">
-                        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-                            <div>
+                        <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+                            <div className="min-w-0 flex-1">
                                 <h2 className="text-xl font-semibold text-gray-900">Joined members</h2>
                                 <p className="mt-1 text-sm text-gray-500">Review installment progress and record payments. Overdue months exclude the first-month exception; later dues count if unpaid after the 5th or received after the 5th.</p>
                             </div>
-                            <div className="flex flex-col gap-2 sm:flex-row">
-                                <label className="relative block sm:w-72">
+                            <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+                                <label className="relative block w-full sm:w-72 sm:shrink-0">
                                     <FaSearch className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                                     <input
                                         type="search"
@@ -236,7 +236,7 @@ export default function AdminChitDetails() {
                                         className="w-full rounded-xl border border-gray-300 bg-white py-2.5 pl-10 pr-3 text-sm outline-none focus:border-[var(--color-primary)]"
                                     />
                                 </label>
-                                <span className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-medium text-gray-700 ring-1 ring-gray-200">
+                                <span className="inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 py-2.5 text-sm font-medium text-gray-700 ring-1 ring-gray-200">
                                     <FaUsers className="text-gray-400" />
                                     {members.length} {members.length === 1 ? "member" : "members"}
                                 </span>
@@ -293,7 +293,7 @@ export default function AdminChitDetails() {
                                                     </p>
                                                 </div>
                                             </div>
-                                            <div className="grid grid-cols-3 gap-2 sm:min-w-80">
+                                            <div className={`grid grid-cols-2 gap-2 sm:min-w-80 ${overdueMonths > 0 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
                                                 <div className="rounded-xl bg-emerald-50 px-3 py-2">
                                                     <p className="text-xs text-emerald-700">Paid</p>
                                                     <p className="mt-0.5 font-semibold text-emerald-900">{currency(member.totalPaid)}</p>
@@ -302,10 +302,10 @@ export default function AdminChitDetails() {
                                                     <p className={`text-xs ${remaining > 0 ? "text-amber-700" : "text-gray-500"}`}>Remaining</p>
                                                     <p className={`mt-0.5 font-semibold ${remaining > 0 ? "text-amber-950" : "text-gray-700"}`}>{currency(remaining)}</p>
                                                 </div>
-                                                <div className={`rounded-xl px-3 py-2 ${overdueMonths > 0 ? "bg-rose-50" : "bg-gray-100"}`}>
-                                                    <p className={`text-xs ${overdueMonths > 0 ? "text-rose-700" : "text-gray-500"}`}>Overdue months</p>
-                                                    <p className={`mt-0.5 font-semibold ${overdueMonths > 0 ? "text-rose-900" : "text-gray-700"}`}>{overdueMonths}</p>
-                                                </div>
+                                                {overdueMonths > 0 && <div className="rounded-xl bg-rose-50 px-3 py-2">
+                                                    <p className="text-xs text-rose-700">Overdue months</p>
+                                                    <p className="mt-0.5 font-semibold text-rose-900">{overdueMonths}</p>
+                                                </div>}
                                             </div>
                                         </div>
 
