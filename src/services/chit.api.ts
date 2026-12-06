@@ -4,7 +4,7 @@ import type { ChitScheme, MyChit } from "../types/chit";
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL_V1;
 
 export function listAvailableChits(): Promise<ChitScheme[]> {
-    return apiFetch("/chits/available", {}, API_BASE_URL);
+    return apiFetch("/chits/available", {}, API_BASE_URL, false);
 }
 
 export function listMyChits(): Promise<MyChit[]> {
@@ -15,6 +15,19 @@ export function joinChit(chitId: string, quantity = 1, perkId?: string) {
     return apiFetch(`/chits/${encodeURIComponent(chitId)}/join`, {
         method: "POST",
         body: JSON.stringify({ quantity, ...(perkId ? { perkId } : {}) }),
+    }, API_BASE_URL);
+}
+
+export function updateChitMembership(chitId: string, membershipId: string, quantity: number, perkId?: string) {
+    return apiFetch(`/chits/${encodeURIComponent(chitId)}/members/${encodeURIComponent(membershipId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ quantity, ...(perkId ? { perkId } : {}) }),
+    }, API_BASE_URL);
+}
+
+export function cancelChitMembership(chitId: string, membershipId: string) {
+    return apiFetch(`/chits/${encodeURIComponent(chitId)}/members/${encodeURIComponent(membershipId)}`, {
+        method: "DELETE",
     }, API_BASE_URL);
 }
 
@@ -44,6 +57,10 @@ export function createChit(payload: {
     }, API_BASE_URL);
 }
 
+export function deleteChit(chitId: string) {
+    return apiFetch(`/admin/chits/${encodeURIComponent(chitId)}`, { method: "DELETE" }, API_BASE_URL);
+}
+
 export function listChitMembers(chitId: string): Promise<{
     scheme: ChitScheme;
     members: MyChit["member"][];
@@ -53,11 +70,11 @@ export function listChitMembers(chitId: string): Promise<{
 
 export function recordChitPayment(
     chitId: string,
-    userId: string,
+    membershipId: string,
     payload: { dueDate: string; amount: number; note?: string; receivedDate: string; paidIntoAccountId: string }
 ) {
     return apiFetch(
-        `/admin/chits/${encodeURIComponent(chitId)}/members/${encodeURIComponent(userId)}/payments`,
+        `/admin/chits/${encodeURIComponent(chitId)}/members/${encodeURIComponent(membershipId)}/payments`,
         {
             method: "POST",
             body: JSON.stringify(payload),

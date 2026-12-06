@@ -9,6 +9,7 @@ import {
   FaClock,
   FaChevronRight,
   FaShoppingCart,
+  FaCoins,
 } from "react-icons/fa";
 
 import ProductCard from "../components/product/ProductCard";
@@ -1121,81 +1122,25 @@ export default function Home() {
         </div>
       </div>
 
-      {/* Combo Packages */}
-      <div className="px-4">
-        <div
-          className="
-      mt-3
-      mb-1
-      flex
-      items-center
-      justify-between
-      gap-3
-      rounded-xl
-      border
-      border-orange-200
-      bg-gradient-to-r
-      from-orange-50
-      to-amber-50
-      px-4
-      py-3
-      shadow-sm
-    "
-        >
-          <div className="flex min-w-0 items-center gap-3">
-            <div
-              className="
-          flex
-          h-10
-          w-10
-          flex-shrink-0
-          items-center
-          justify-center
-          rounded-lg
-          bg-orange-100
-          text-orange-600
-        "
-            >
-              <FaBoxOpen className="text-lg" />
+      {/* Explore combo packages and chit schemes */}
+      <section className="px-4 py-3">
+        <div className="grid gap-3 lg:grid-cols-2">
+          <div className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-orange-200 bg-gradient-to-r from-orange-50 to-amber-50 p-4 shadow-sm sm:p-5">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-orange-600"><FaBoxOpen className="text-lg" /></div>
+              <div className="min-w-0"><h3 className="font-semibold text-gray-900">Explore Combo Packages</h3><p className="mt-1 hidden text-sm text-gray-600 sm:block">Curated cracker collections for every celebration</p></div>
             </div>
-
-            <div className="min-w-0">
-              <h3 className="text-base font-semibold text-gray-900">
-                Explore Combo Packages
-              </h3>
-
-              <p className="hidden text-xs text-gray-600 sm:block">
-                Curated cracker collections for every celebration
-              </p>
-            </div>
+            <button onClick={() => navigate("/combo-packages")} className="shrink-0 rounded-xl bg-[var(--color-primary)] px-3 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 sm:px-4 sm:text-sm">View Packages <span aria-hidden="true">&rarr;</span></button>
           </div>
-
-          <button
-            onClick={() => navigate("/combo-packages")}
-            className="
-        flex-shrink-0
-        whitespace-nowrap
-        rounded-lg
-        bg-[var(--color-primary)]
-        px-4
-        py-2
-        text-xs
-        font-semibold
-        text-white
-        shadow-sm
-        transition-all
-        hover:scale-105
-        hover:shadow-md
-        active:scale-95
-        sm:px-5
-        sm:py-2.5
-        sm:text-sm
-      "
-          >
-            View Packages →
-          </button>
+          <div className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-teal-50 p-4 shadow-sm sm:p-5">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700"><FaCoins className="text-lg" /></div>
+              <div className="min-w-0"><h3 className="font-semibold text-gray-900">Explore Chit Schemes</h3><p className="mt-1 hidden text-sm text-gray-600 sm:block">Browse monthly plans and choose a perk that suits you</p></div>
+            </div>
+            <button onClick={() => navigate("/chits")} className="shrink-0 rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-800 sm:px-4 sm:text-sm">Explore Chits <span aria-hidden="true">&rarr;</span></button>
+          </div>
         </div>
-      </div>
+      </section>
 
       <div className="px-4">
         <input

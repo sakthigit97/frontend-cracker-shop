@@ -18,9 +18,10 @@ const RETRY_STATUS_CODES = [502, 503, 504];
 export const apiFetch = async (
   path: string,
   options: RequestInit = {},
-  baseUrl: string = API_BASE_URL
+  baseUrl: string = API_BASE_URL,
+  includeAuth = true
 ) => {
-  const auth = localStorage.getItem("auth");
+  const auth = includeAuth ? localStorage.getItem("auth") : null;
   const token = auth ? JSON.parse(auth).token : null;
 
   let lastError: any;

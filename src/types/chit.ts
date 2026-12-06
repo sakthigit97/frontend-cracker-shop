@@ -40,9 +40,12 @@ export interface ChitScheme {
     endDate: string;
     reminderDate: string;
     createdAt: string;
+    memberCount?: number;
 }
 
 export interface ChitMember {
+    membershipId?: string;
+    recordId?: string;
     chitId: string;
     userId: string;
     name: string;
@@ -55,6 +58,7 @@ export interface ChitMember {
     discountAmount?: number;
     payableAmount: number;
     totalPaid: number;
+    version?: number;
     installments: ChitInstallment[];
 }
 

@@ -364,7 +364,7 @@ export default function Header() {
             Quick Estimate
           </Link>
 
-          {user?.role === "USER" && (
+          {(!isAuthenticated || user?.role === "USER") && (
             <Link
               to="/chits"
               className="
@@ -631,7 +631,7 @@ export default function Header() {
               Quick Estimate
             </Link>
 
-            {user?.role === "USER" && (
+            {(!isAuthenticated || user?.role === "USER") && (
               <Link
                 to="/chits"
                 onClick={closeMobile}

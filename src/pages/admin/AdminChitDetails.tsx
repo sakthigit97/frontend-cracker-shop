@@ -10,12 +10,15 @@ import {
     FaUsers,
 } from "react-icons/fa";
 import { useAlert } from "../../store/alert.store";
-import { recordChitPayment } from "../../services/chit.api";
+import { cancelChitMembership, recordChitPayment, updateChitMembership } from "../../services/chit.api";
 import type { ChitMember } from "../../types/chit";
 import { useChitStore } from "../../store/chit.store";
 import { useConfigStore } from "../../store/config.store";
 
 const EMPTY_MEMBERS: ChitMember[] = [];
+// recordId is the actual DynamoDB key. Prefer it so legacy memberships whose
+// membershipId differs from their stored key still target only their own row.
+const membershipKey = (member: ChitMember) => member.recordId ?? member.membershipId ?? member.userId;
 
 const currency = (amount: number) =>
     `₹${Number(amount || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -72,6 +75,9 @@ export default function AdminChitDetails() {
     const [notes, setNotes] = useState<Record<string, string>>({});
     const [receivedDates, setReceivedDates] = useState<Record<string, string>>({});
     const [accountIds, setAccountIds] = useState<Record<string, string>>({});
+    const [editingMembershipId, setEditingMembershipId] = useState<string | null>(null);
+    const [editQuantities, setEditQuantities] = useState<Record<string, number>>({});
+    const [editPerks, setEditPerks] = useState<Record<string, string>>({});
     const config = useConfigStore((state) => state.config);
     const loadConfig = useConfigStore((state) => state.loadConfig);
     const paymentAccounts = Array.isArray(config?.paymentAccounts) ? config.paymentAccounts.filter((account: any) => account.isActive !== false) : [];
@@ -118,7 +124,7 @@ export default function AdminChitDetails() {
         const amount = installment.amount - installment.paidAmount - (installment.discountApplied ?? 0) - discount;
         try {
             setSavingKey(key);
-            const updatedMember: ChitMember = await recordChitPayment(chitId, member.userId, {
+            const updatedMember: ChitMember = await recordChitPayment(chitId, membershipKey(member), {
                 dueDate: installment.dueDate,
                 amount,
                 note: notes[key],
@@ -143,6 +149,29 @@ export default function AdminChitDetails() {
             });
         } finally {
             setSavingKey(null);
+        }
+    };
+
+    const saveMembership = async (member: ChitMember) => {
+        const id = membershipKey(member);
+        try {
+            await updateChitMembership(chitId, id, editQuantities[id] ?? member.quantity ?? 1, editPerks[id] ?? member.selectedPerkId);
+            setEditingMembershipId(null);
+            showAlert({ type: "success", message: "Scheme enrollment updated." });
+            await load(true);
+        } catch (error) {
+            showAlert({ type: "error", message: error instanceof Error ? error.message : "Unable to update the enrollment." });
+        }
+    };
+
+    const cancelMembership = async (member: ChitMember) => {
+        if (!window.confirm(`Cancel ${member.name}'s enrollment? This is allowed only before any payment is recorded.`)) return;
+        try {
+            await cancelChitMembership(chitId, membershipKey(member));
+            showAlert({ type: "success", message: "Scheme enrollment cancelled." });
+            await load(true);
+        } catch (error) {
+            showAlert({ type: "error", message: error instanceof Error ? error.message : "Unable to cancel the enrollment." });
         }
     };
 
@@ -253,10 +282,13 @@ export default function AdminChitDetails() {
                                 No members match that search.
                             </div>
                         ) : filteredMembers.map((member) => {
+                            const memberId = membershipKey(member);
+                            const canManage = member.totalPaid === 0 && member.installments.every((item) => item.status === "pending" && item.paidAmount === 0 && item.paymentHistory.length === 0);
+                            const isEditing = editingMembershipId === memberId;
                             const nextInstallment = member.installments.find(
                                 (installment) => installment.status !== "paid"
                             );
-                            const selectedReceivedDate = nextInstallment ? receivedDates[`${member.userId}:${nextInstallment.dueDate}`] || today() : today();
+                            const selectedReceivedDate = nextInstallment ? receivedDates[`${memberId}:${nextInstallment.dueDate}`] || today() : today();
                             const nextDiscount = nextInstallment?.dueDate === member.installments.at(-1)?.dueDate && finalDiscountEligible(member, selectedReceivedDate)
                                 ? member.discountAmount ?? 0
                                 : 0;
@@ -269,7 +301,7 @@ export default function AdminChitDetails() {
                                 ? Math.min(100, Math.round(member.totalPaid / effectivePayableAmount * 100))
                                 : 0;
                             const nextKey = nextInstallment
-                                ? `${member.userId}:${nextInstallment.dueDate}`
+                                ? `${memberId}:${nextInstallment.dueDate}`
                                 : "";
                             const isOverdue = Boolean(
                                 nextInstallment && nextInstallment.dueDate < today()
@@ -277,7 +309,7 @@ export default function AdminChitDetails() {
                             const overdueMonths = countOverdueMonths(member, today());
                             const eligibleMonth = member.installments.find((item) => item.status !== "paid" && item.dueDate.slice(0, 7) <= today().slice(0, 7))?.dueDate;
                             return (
-                                <article key={member.userId} className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+                                <article key={memberId} className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
                                     <div className="p-5 sm:p-6">
                                         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                                             <div className="flex min-w-0 items-start gap-3">
@@ -308,6 +340,30 @@ export default function AdminChitDetails() {
                                                 </div>}
                                             </div>
                                         </div>
+
+                                        {canManage && <div className="mt-4 rounded-xl border border-gray-200 p-3">
+                                            {isEditing ? <div className="grid gap-3 sm:grid-cols-2">
+                                                <label className="text-xs font-medium text-gray-600">Quantity
+                                                    <input type="number" min="1" step="1" value={editQuantities[memberId] ?? member.quantity ?? 1} onChange={(event) => setEditQuantities((state) => ({ ...state, [memberId]: Math.max(1, Number(event.target.value) || 1) }))} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                                                </label>
+                                                {(scheme.perks?.length ?? 0) > 1 && <label className="text-xs font-medium text-gray-600">Selected perk
+                                                    <select value={editPerks[memberId] ?? member.selectedPerkId ?? ""} onChange={(event) => setEditPerks((state) => ({ ...state, [memberId]: event.target.value }))} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+                                                        <option value="">Choose one perk</option>
+                                                        {scheme.perks?.map((perk) => <option key={perk.id} value={perk.id}>{perk.label}</option>)}
+                                                    </select>
+                                                </label>}
+                                                <div className="flex flex-wrap gap-2 sm:col-span-2">
+                                                    <button type="button" onClick={() => void saveMembership(member)} className="rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white">Save changes</button>
+                                                    <button type="button" onClick={() => setEditingMembershipId(null)} className="rounded-lg border px-3 py-2 text-sm font-medium">Keep as is</button>
+                                                </div>
+                                            </div> : <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <p className="text-xs text-gray-600">This enrollment can be changed or cancelled until its first payment.</p>
+                                                <div className="flex gap-2">
+                                                    <button type="button" onClick={() => { setEditingMembershipId(memberId); setEditQuantities((state) => ({ ...state, [memberId]: member.quantity ?? 1 })); setEditPerks((state) => ({ ...state, [memberId]: member.selectedPerkId ?? "" })); }} className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700">Edit</button>
+                                                    <button type="button" onClick={() => void cancelMembership(member)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">Cancel enrollment</button>
+                                                </div>
+                                            </div>}
+                                        </div>}
 
                                         <div className="mt-5">
                                             <div className="mb-2 flex items-center justify-between text-xs text-gray-500">
@@ -353,7 +409,7 @@ export default function AdminChitDetails() {
                                                     </span>
                                                 </div>
                                                 <form
-                                                    className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4"
+                                                    className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(180px,1fr)_auto]"
                                                     onSubmit={(event) => {
                                                         event.preventDefault();
                                                         void handlePayment(member, nextInstallment, nextKey);
@@ -374,7 +430,7 @@ export default function AdminChitDetails() {
                                                         placeholder="Optional payment note"
                                                         value={notes[nextKey] ?? ""}
                                                         onChange={(event) => setNotes((current) => ({ ...current, [nextKey]: event.target.value }))}
-                                                        className="min-w-0 rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]"
+                                                        className="h-[42px] min-w-0 rounded-lg border border-gray-300 bg-white px-3 text-sm outline-none focus:border-[var(--color-primary)]"
                                                     />
                                                     <button
                                                         type="submit"
