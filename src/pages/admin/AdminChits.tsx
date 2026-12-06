@@ -7,10 +7,11 @@ import {
     FaChevronRight,
     FaCoins,
     FaSearch,
+    FaTrash,
     FaUsers,
 } from "react-icons/fa";
 import { useAlert } from "../../store/alert.store";
-import { createChit } from "../../services/chit.api";
+import { createChit, deleteChit } from "../../services/chit.api";
 import type { ChitScheme } from "../../types/chit";
 import { useChitStore } from "../../store/chit.store";
 
@@ -79,6 +80,7 @@ export default function AdminChits() {
     const [form, setForm] = useState<FormState>(emptyForm);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
+    const [deletingId, setDeletingId] = useState<string | null>(null);
     const [search, setSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState("All");
     const [page, setPage] = useState(1);
@@ -210,6 +212,22 @@ export default function AdminChits() {
         }
     };
 
+    const handleDelete = async (scheme: ChitScheme) => {
+        if ((scheme.memberCount ?? 0) > 0) return;
+        if (!window.confirm(`Delete the scheme “${scheme.name}”? Only schemes with no enrollments can be deleted.`)) return;
+        try {
+            setDeletingId(scheme.chitId);
+            await deleteChit(scheme.chitId);
+            showAlert({ type: "success", message: "Scheme deleted." });
+            await loadSchemes(true);
+        } catch (error) {
+            showAlert({ type: "error", message: error instanceof Error ? error.message : "Unable to delete this scheme." });
+            await loadSchemes(true);
+        } finally {
+            setDeletingId(null);
+        }
+    };
+
     return (
         <div className="mx-auto w-full max-w-7xl space-y-6">
             <header className="flex flex-col gap-4 sm:flex-row sm:items-center">
@@ -289,14 +307,14 @@ export default function AdminChits() {
                 <div>
                     <h3 className="mb-3 font-semibold">Scheme dates</h3>
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                        <label className="text-sm font-medium">Join deadline (automatic)
-                            <input className={`${fieldClass} bg-gray-50`} type="date" value={joinDeadline} readOnly />
-                        </label>
                         <label className="text-sm font-medium">Start date
                             <input className={fieldClass} required type="date" value={form.startDate} onChange={(event) => updateField("startDate", event.target.value)} />
                         </label>
                         <label className="text-sm font-medium">Plan end date (automatic)
                             <input className={`${fieldClass} bg-gray-50`} type="date" value={endDate} readOnly />
+                        </label>
+                        <label className="text-sm font-medium">Join deadline (automatic)
+                            <input className={`${fieldClass} bg-gray-50`} type="date" value={joinDeadline} readOnly />
                         </label>
                     </div>
                     <p className="mt-2 text-xs text-gray-500">
@@ -461,6 +479,9 @@ export default function AdminChits() {
                                                 Manage members & payments
                                                 <FaChevronRight className="ml-2 text-xs" />
                                             </Link>
+                                            {scheme.memberCount === 0 && <button type="button" disabled={deletingId === scheme.chitId} onClick={() => void handleDelete(scheme)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 px-4 py-2.5 text-sm font-semibold text-rose-700 disabled:opacity-50">
+                                                <FaTrash /> {deletingId === scheme.chitId ? "Deleting..." : "Delete empty scheme"}
+                                            </button>}
                                         </div>
                                     </article>
                                 );

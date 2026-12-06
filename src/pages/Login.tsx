@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../store/auth.store";
 import { useAlert } from "../store/alert.store";
 import Button from "../components/ui/Button";
@@ -12,6 +12,7 @@ export default function Login() {
   const { login } = useAuth();
   const { showAlert } = useAlert();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { config } = useConfigStore();
   const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
@@ -102,7 +103,8 @@ export default function Login() {
         } else if (role === "STAFF") {
           navigate("/staff/orders");
         } else {
-          navigate("/");
+          const returnTo = searchParams.get("returnTo");
+          navigate(returnTo?.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/");
         }
       }, 500);
 

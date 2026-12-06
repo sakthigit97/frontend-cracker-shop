@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../store/auth.store";
 import {
     FaArrowLeft,
     FaCheckCircle,
@@ -12,7 +13,9 @@ import {
 } from "react-icons/fa";
 import { useAlert } from "../store/alert.store";
 import {
+    cancelChitMembership,
     joinChit,
+    updateChitMembership,
 } from "../services/chit.api";
 import type { ChitScheme, MyChit } from "../types/chit";
 import { useChitStore } from "../store/chit.store";
@@ -38,6 +41,7 @@ const today = () => {
     return `${datePart("year")}-${datePart("month")}-${datePart("day")}`;
 };
 const PAGE_SIZE = 6;
+const membershipKey = (member: MyChit["member"]) => member.membershipId ?? member.recordId ?? member.userId;
 
 function installmentPaidOnTime(installment: MyChit["member"]["installments"][number]) {
     const dates = (installment.paymentHistory ?? [])
@@ -68,26 +72,41 @@ function ChitCardSkeleton() {
 
 export default function Chits() {
     const navigate = useNavigate();
+    const { isAuthenticated, user } = useAuth();
     const { showAlert } = useAlert();
-    const available = useChitStore((state) => state.availableChits);
+    const storedAvailable = useChitStore((state) => state.availableChits);
     const myChits = useChitStore((state) => state.myChits);
     const fetchCustomerData = useChitStore((state) => state.fetchCustomerData);
+    const fetchAvailableChits = useChitStore((state) => state.fetchAvailableChits);
     const [loading, setLoading] = useState(true);
     const [joiningId, setJoiningId] = useState<string | null>(null);
     const [search, setSearch] = useState("");
+    const [publicAvailable, setPublicAvailable] = useState<ChitScheme[]>([]);
     const [page, setPage] = useState(1);
     const [openHistory, setOpenHistory] = useState<string | null>(null);
     const [quantities, setQuantities] = useState<Record<string, number>>({});
     const [perkSelections, setPerkSelections] = useState<Record<string, string>>({});
+    const [editingMembershipId, setEditingMembershipId] = useState<string | null>(null);
+    const [editQuantities, setEditQuantities] = useState<Record<string, number>>({});
+    const [editPerks, setEditPerks] = useState<Record<string, string>>({});
     const hasLoadedChits = useRef(false);
+    const showAlertRef = useRef(showAlert);
+
+    useEffect(() => {
+        showAlertRef.current = showAlert;
+    }, [showAlert]);
 
     const load = useCallback(async (force = false) => {
         try {
             if (!hasLoadedChits.current) setLoading(true);
-            await fetchCustomerData(force);
+            if (isAuthenticated && user?.role === "USER") {
+                await fetchCustomerData(force);
+            } else {
+                setPublicAvailable(await fetchAvailableChits(force));
+            }
         } catch (error) {
             console.error("Unable to load chit schemes:", error);
-            showAlert({
+            showAlertRef.current({
                 type: "error",
                 message: error instanceof Error ? error.message : "Unable to load chit schemes.",
             });
@@ -95,16 +114,14 @@ export default function Chits() {
             hasLoadedChits.current = true;
             setLoading(false);
         }
-    }, [fetchCustomerData, showAlert]);
+    }, [fetchAvailableChits, fetchCustomerData, isAuthenticated, user?.role]);
+
+    const available = isAuthenticated && user?.role === "USER" ? storedAvailable : publicAvailable;
 
     useEffect(() => {
         void load();
     }, [load]);
 
-    const joinedIds = useMemo(
-        () => new Set(myChits.map(({ member }) => member.chitId)),
-        [myChits]
-    );
     const filteredSchemes = useMemo(() => {
         const query = search.trim().toLowerCase();
         return available.filter((scheme) =>
@@ -120,10 +137,18 @@ export default function Chits() {
     const currentDay = today();
 
     const handleJoin = async (scheme: ChitScheme, perkId?: string) => {
+        if (!isAuthenticated || user?.role !== "USER") {
+            navigate(`/login?returnTo=${encodeURIComponent("/chits")}`);
+            return;
+        }
         try {
             setJoiningId(scheme.chitId);
             await joinChit(scheme.chitId, quantities[scheme.chitId] ?? 1, perkId);
             showAlert({ type: "success", message: `You joined ${scheme.name}.` });
+            setQuantities((current) => ({ ...current, [scheme.chitId]: 1 }));
+            if ((scheme.perks?.length ?? 0) > 1) {
+                setPerkSelections((current) => ({ ...current, [scheme.chitId]: "" }));
+            }
             await load(true);
         } catch (error) {
             console.error("Unable to join chit scheme:", error);
@@ -133,6 +158,29 @@ export default function Chits() {
             });
         } finally {
             setJoiningId(null);
+        }
+    };
+
+    const saveMembership = async (member: MyChit["member"]) => {
+        const id = membershipKey(member);
+        try {
+            await updateChitMembership(member.chitId, id, editQuantities[id] ?? member.quantity ?? 1, editPerks[id] ?? member.selectedPerkId);
+            setEditingMembershipId(null);
+            showAlert({ type: "success", message: "Scheme enrollment updated." });
+            await load(true);
+        } catch (error) {
+            showAlert({ type: "error", message: error instanceof Error ? error.message : "Unable to update the enrollment." });
+        }
+    };
+
+    const cancelMembership = async (member: MyChit["member"]) => {
+        if (!window.confirm("Cancel this enrollment? This is allowed only before any payment is recorded.")) return;
+        try {
+            await cancelChitMembership(member.chitId, membershipKey(member));
+            showAlert({ type: "success", message: "Scheme enrollment cancelled." });
+            await load(true);
+        } catch (error) {
+            showAlert({ type: "error", message: error instanceof Error ? error.message : "Unable to cancel the enrollment." });
         }
     };
 
@@ -161,15 +209,15 @@ export default function Chits() {
                         </div>
                     </div>
                     {!loading && (
-                        <div className="grid grid-cols-2 gap-2 sm:min-w-52">
+                        <div className={`grid gap-2 ${isAuthenticated && user?.role === "USER" ? "grid-cols-2 sm:min-w-52" : "grid-cols-1 sm:min-w-36"}`}>
                             <div className="rounded-xl bg-white/10 px-4 py-3">
                                 <p className="text-xs text-white/60">Available plans</p>
                                 <p className="mt-1 text-2xl font-bold">{available.length}</p>
                             </div>
-                            <div className="rounded-xl bg-white/10 px-4 py-3">
+                            {isAuthenticated && user?.role === "USER" && <div className="rounded-xl bg-white/10 px-4 py-3">
                                 <p className="text-xs text-white/60">My plans</p>
                                 <p className="mt-1 text-2xl font-bold">{myChits.length}</p>
-                            </div>
+                            </div>}
                         </div>
                     )}
                 </div>
@@ -237,7 +285,6 @@ export default function Chits() {
                             <>
                                 <div className="grid items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-3">
                                     {pagedSchemes.map((scheme) => {
-                                        const alreadyJoined = joinedIds.has(scheme.chitId);
                                         const canJoin = scheme.joinDeadline >= currentDay && scheme.endDate >= currentDay;
                                         const perks = scheme.perks;
                                         const selectedPerkId = perkSelections[scheme.chitId] ?? (perks?.length === 1 ? perks[0].id : "");
@@ -302,7 +349,7 @@ export default function Chits() {
                                                             <strong className="mt-1 block truncate text-gray-800">{installmentCount} months</strong>
                                                         </div>
                                                     </div>
-                                                    {canJoin && !alreadyJoined && <label className="mt-3 block text-sm font-medium text-gray-700">Quantity
+                                                    {canJoin && <label className="mt-3 block text-sm font-medium text-gray-700">Quantity
                                                         <input aria-label={`Quantity for ${scheme.name}`} type="number" min="1" step="1" value={quantities[scheme.chitId] ?? 1} onChange={(event) => setQuantities((state) => ({ ...state, [scheme.chitId]: Math.max(1, Number(event.target.value) || 1) }))} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
                                                     </label>}
                                                     <div className="mt-3 flex items-start justify-between gap-2 rounded-xl border border-gray-100 px-3 py-2.5 text-xs">
@@ -325,18 +372,17 @@ export default function Chits() {
                                                     </div>
                                                     <button
                                                         type="button"
-                                                        disabled={alreadyJoined || !canJoin || joiningId === scheme.chitId || perkRequired}
+                                                        disabled={!canJoin || joiningId === scheme.chitId || perkRequired}
                                                         onClick={() => void handleJoin(scheme, selectedPerkId || undefined)}
                                                         className="mt-auto w-full rounded-xl bg-[var(--color-primary)] px-4 py-3 font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-500"
                                                     >
-                                                        {alreadyJoined
-                                                            ? "Already joined"
-                                                            : joiningId === scheme.chitId
+                                                        {joiningId === scheme.chitId
                                                                 ? "Joining..."
                                                                 : canJoin
                                                                     ? perkRequired ? "Choose a perk to join" : "Join this scheme"
                                                                     : "Joining closed"}
                                                     </button>
+                                                    {canJoin && <p className="mt-2 text-center text-xs text-gray-500">You can enroll more than once before the join deadline, with a different quantity or perk each time.</p>}
                                                 </div>
                                             </article>
                                         );
@@ -370,7 +416,7 @@ export default function Chits() {
                         )}
                     </section>
 
-                    <section className="space-y-4">
+                    {isAuthenticated && user?.role === "USER" && <section className="space-y-4">
                         <div>
                             <h2 className="text-xl font-semibold text-gray-900">My schemes</h2>
                             <p className="mt-1 text-sm text-gray-500">Track your balance and payment history in one place.</p>
@@ -383,6 +429,9 @@ export default function Chits() {
                         ) : (
                             <div className="grid items-start gap-4 xl:grid-cols-2">
                                 {myChits.map(({ member, scheme }) => {
+                                    const id = membershipKey(member);
+                                    const canManage = member.totalPaid === 0 && member.installments.every((item) => item.status === "pending" && item.paidAmount === 0 && item.paymentHistory.length === 0);
+                                    const isEditing = editingMembershipId === id;
                                     const nextInstallment = member.installments.find(
                                         (installment) => installment.status !== "paid"
                                     );
@@ -393,9 +442,9 @@ export default function Chits() {
                                     const progress = effectivePayableAmount > 0
                                         ? Math.min(100, Math.round(member.totalPaid / effectivePayableAmount * 100))
                                         : 0;
-                                    const historyOpen = openHistory === member.chitId;
+                                    const historyOpen = openHistory === id;
                                     return (
-                                        <article key={member.chitId} className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+                                        <article key={id} className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
                                             <div className="h-1.5 bg-gradient-to-r from-[var(--color-primary)] to-slate-500" />
                                             <div className="p-5 sm:p-6">
                                                 <div className="flex items-start justify-between gap-4">
@@ -422,6 +471,30 @@ export default function Chits() {
                                                         </span>
                                                     )}
                                                 </div>
+
+                                                {canManage && <div className="mt-4 rounded-xl border border-gray-200 p-3">
+                                                    {isEditing ? <div className="grid gap-3 sm:grid-cols-2">
+                                                        <label className="text-xs font-medium text-gray-600">Quantity
+                                                            <input type="number" min="1" step="1" value={editQuantities[id] ?? member.quantity ?? 1} onChange={(event) => setEditQuantities((state) => ({ ...state, [id]: Math.max(1, Number(event.target.value) || 1) }))} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                                                        </label>
+                                                        {(scheme?.perks?.length ?? 0) > 1 && <label className="text-xs font-medium text-gray-600">Selected perk
+                                                            <select value={editPerks[id] ?? member.selectedPerkId ?? ""} onChange={(event) => setEditPerks((state) => ({ ...state, [id]: event.target.value }))} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+                                                                <option value="">Choose one perk</option>
+                                                                {scheme?.perks?.map((perk) => <option key={perk.id} value={perk.id}>{perk.label}</option>)}
+                                                            </select>
+                                                        </label>}
+                                                        <div className="flex flex-wrap gap-2 sm:col-span-2">
+                                                            <button type="button" onClick={() => void saveMembership(member)} className="rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white">Save changes</button>
+                                                            <button type="button" onClick={() => setEditingMembershipId(null)} className="rounded-lg border px-3 py-2 text-sm font-medium">Keep as is</button>
+                                                        </div>
+                                                    </div> : <div className="flex flex-wrap items-center justify-between gap-2">
+                                                        <p className="text-xs text-gray-600">You can update or cancel this enrollment until its first payment is recorded.</p>
+                                                        <div className="flex gap-2">
+                                                            <button type="button" onClick={() => { setEditingMembershipId(id); setEditQuantities((state) => ({ ...state, [id]: member.quantity ?? 1 })); setEditPerks((state) => ({ ...state, [id]: member.selectedPerkId ?? "" })); }} className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700">Edit</button>
+                                                            <button type="button" onClick={() => void cancelMembership(member)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">Cancel enrollment</button>
+                                                        </div>
+                                                    </div>}
+                                                </div>}
 
                                                 <div className="mt-5 grid grid-cols-3 gap-2">
                                                     <div className="rounded-xl bg-gray-50 p-3">
@@ -472,7 +545,7 @@ export default function Chits() {
 
                                                 <button
                                                     type="button"
-                                                    onClick={() => setOpenHistory(historyOpen ? null : member.chitId)}
+                                                    onClick={() => setOpenHistory(historyOpen ? null : id)}
                                                     aria-expanded={historyOpen}
                                                     className="mt-4 flex w-full items-center justify-between rounded-xl border border-gray-200 px-4 py-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
                                                 >
@@ -511,7 +584,7 @@ export default function Chits() {
                                 })}
                             </div>
                         )}
-                    </section>
+                    </section>}
                 </>
             )}
         </div>

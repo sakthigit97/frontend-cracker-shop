@@ -20,6 +20,7 @@ interface ChitStore {
     adminChits: ChitScheme[];
     membersByChitId: Record<string, { scheme: ChitScheme; members: ChitMember[] }>;
     customerFetchedAt: number | null;
+    availableFetchedAt: number | null;
     adminFetchedAt: number | null;
     membersFetchedAt: Record<string, number>;
     loading: {
@@ -28,6 +29,7 @@ interface ChitStore {
         members: Record<string, boolean>;
     };
     fetchCustomerData: (force?: boolean) => Promise<void>;
+    fetchAvailableChits: (force?: boolean) => Promise<ChitScheme[]>;
     fetchAdminChits: (force?: boolean) => Promise<ChitScheme[]>;
     fetchChitMembers: (
         chitId: string,
@@ -85,12 +87,27 @@ export const useChitStore = create<ChitStore>((set, get) => {
         adminChits: [],
         membersByChitId: {},
         customerFetchedAt: null,
+        availableFetchedAt: null,
         adminFetchedAt: null,
         membersFetchedAt: {},
         loading: {
             customer: false,
             admin: false,
             members: {},
+        },
+        fetchAvailableChits: (force = false) => {
+            const state = get();
+            const cached: CachedValue<ChitScheme[]> | null = state.availableFetchedAt === null
+                ? null
+                : { value: state.availableChits, fetchedAt: state.availableFetchedAt };
+            return runRequest(
+                "available",
+                force,
+                cached,
+                listAvailableChits,
+                () => undefined,
+                (availableChits, availableFetchedAt) => set({ availableChits, availableFetchedAt })
+            );
         },
         fetchCustomerData: async (force = false) => {
             const state = get();
@@ -200,6 +217,7 @@ export const useChitStore = create<ChitStore>((set, get) => {
                 adminChits: [],
                 membersByChitId: {},
                 customerFetchedAt: null,
+                availableFetchedAt: null,
                 adminFetchedAt: null,
                 membersFetchedAt: {},
                 loading: {

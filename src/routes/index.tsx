@@ -87,6 +87,7 @@ export default function AppRoutes() {
           <Route path="/reviews" element={<GoogleReviews />} />
           <Route path="/combo-packages" element={<ComboPackages />} />
           <Route path="/combo-packages/:packageId" element={<ComboPackageDetails />} />
+          <Route path="/chits" element={<Chits />} />
           <Route path="/ai-assistant" element={<AiAssistant />} />
           <Route path="/quick-estimate" element={<QuickEstimate />} />
           <Route path="/how-to-use" element={<HowToUse />} /><Route
@@ -108,7 +109,6 @@ export default function AppRoutes() {
             <Route path="/orders" element={<MyOrders />} />
             <Route path="/orders/:orderId" element={<OrderDetails />} />
             <Route path="/profile" element={<Profile />} />
-            <Route path="/chits" element={<Chits />} />
             <Route path="/orders/:orderId/adjust" element={<AdjustOrder />} />
             <Route path="/bulk-order" element={<BulkOrder />} />
             <Route path="/bulk-order/success/:orderId" element={<BulkOrderSuccess />} />
