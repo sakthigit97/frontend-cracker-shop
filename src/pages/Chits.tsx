@@ -41,7 +41,9 @@ const today = () => {
     return `${datePart("year")}-${datePart("month")}-${datePart("day")}`;
 };
 const PAGE_SIZE = 6;
-const membershipKey = (member: MyChit["member"]) => member.membershipId ?? member.recordId ?? member.userId;
+// Use DynamoDB's actual key so each enrollment remains independently editable
+// even when legacy membershipId values differ from recordId.
+const membershipKey = (member: MyChit["member"]) => member.recordId ?? member.membershipId ?? member.userId;
 
 function installmentPaidOnTime(installment: MyChit["member"]["installments"][number]) {
     const dates = (installment.paymentHistory ?? [])
@@ -119,7 +121,10 @@ export default function Chits() {
     const available = isAuthenticated && user?.role === "USER" ? storedAvailable : publicAvailable;
 
     useEffect(() => {
-        void load();
+        // Refresh scheme availability once whenever this page is entered. The
+        // store still coalesces simultaneous requests, and the stable effect
+        // prevents renders/alerts from generating a request loop.
+        void load(true);
     }, [load]);
 
     const filteredSchemes = useMemo(() => {
@@ -330,7 +335,7 @@ export default function Chits() {
                                                     <p className="mt-4 line-clamp-2 min-h-10 text-sm leading-5 text-gray-500">
                                                         {scheme.description || "A flexible monthly payment plan with a special scheme discount."}
                                                     </p>
-                                                    {perks && perks.length > 0 && <div className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800"><p className="font-semibold">Choose one perk</p>{perks.length === 1 ? <p className="mt-1">{perks[0].label} (selected automatically)</p> : <select aria-label={`Choose a perk for ${scheme.name}`} className="mt-2 w-full rounded-md border border-emerald-200 bg-white px-2 py-2" value={selectedPerkId} onChange={(event) => setPerkSelections((state) => ({ ...state, [scheme.chitId]: event.target.value }))}><option value="">Choose a perk</option>{perks.map((perk) => <option key={perk.id} value={perk.id}>{perk.label}</option>)}</select>}{selectedPerk?.kind === "discount" ? <p className="mt-2 text-xs">This discount is deducted from your final installment only if every monthly payment is received by its due date.</p> : selectedPerk ? <p className="mt-2 text-xs">This perk is available only if every monthly payment is received by its due date.</p> : <p className="mt-2 text-xs">Your selected perk is available only when every monthly payment is received by its due date.</p>}</div>}
+                                                    {perks && perks.length > 0 && <div className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800"><p className="font-semibold">Choose one perk</p>{perks.length === 1 ? <p className="mt-1">{perks[0].label}</p> : <select aria-label={`Choose a perk for ${scheme.name}`} className="mt-2 w-full rounded-md border border-emerald-200 bg-white px-2 py-2" value={selectedPerkId} onChange={(event) => setPerkSelections((state) => ({ ...state, [scheme.chitId]: event.target.value }))}><option value="">Choose a perk</option>{perks.map((perk) => <option key={perk.id} value={perk.id}>{perk.label}</option>)}</select>}{selectedPerk?.kind === "discount" ? <p className="mt-2 text-xs">This discount is deducted from your final installment only if every monthly payment is received by its due date.</p> : selectedPerk ? <p className="mt-2 text-xs">This perk is available only if every monthly payment is received by its due date.</p> : <p className="mt-2 text-xs">Your selected perk is available only when every monthly payment is received by its due date.</p>}</div>}
                                                     <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
                                                         <div className="rounded-xl bg-gray-50 p-3">
                                                             <span className="block text-xs text-gray-500">Package</span>

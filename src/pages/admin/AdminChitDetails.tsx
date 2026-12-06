@@ -16,7 +16,9 @@ import { useChitStore } from "../../store/chit.store";
 import { useConfigStore } from "../../store/config.store";
 
 const EMPTY_MEMBERS: ChitMember[] = [];
-const membershipKey = (member: ChitMember) => member.membershipId ?? member.recordId ?? member.userId;
+// recordId is the actual DynamoDB key. Prefer it so legacy memberships whose
+// membershipId differs from their stored key still target only their own row.
+const membershipKey = (member: ChitMember) => member.recordId ?? member.membershipId ?? member.userId;
 
 const currency = (amount: number) =>
     `₹${Number(amount || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
