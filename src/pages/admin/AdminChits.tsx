@@ -14,6 +14,7 @@ import { useAlert } from "../../store/alert.store";
 import { createChit, deleteChit } from "../../services/chit.api";
 import type { ChitScheme } from "../../types/chit";
 import { useChitStore } from "../../store/chit.store";
+import ConfirmDialog from "../../components/ui/ConfirmDialog";
 
 const fieldClass = "mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm";
 const currency = (amount: number) =>
@@ -51,6 +52,7 @@ interface FormState {
     description: string;
     packageAmount: string;
     perks: PerkDraft[];
+    maxSelectablePerks: string;
     tenureMonths: string;
     startDate: string;
 }
@@ -68,6 +70,7 @@ const emptyForm: FormState = {
     description: "",
     packageAmount: "",
     perks: [],
+    maxSelectablePerks: "1",
     tenureMonths: "1",
     startDate: "",
 };
@@ -81,6 +84,7 @@ export default function AdminChits() {
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
     const [deletingId, setDeletingId] = useState<string | null>(null);
+    const [pendingDelete, setPendingDelete] = useState<ChitScheme | null>(null);
     const [search, setSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState("All");
     const [page, setPage] = useState(1);
@@ -157,6 +161,7 @@ export default function AdminChits() {
     const addPerk = () => {
         setForm((current) => ({
             ...current,
+            maxSelectablePerks: current.perks.length === 0 ? "1" : current.maxSelectablePerks,
             perks: [...current.perks, {
                 key: `perk-${Date.now()}-${Math.random().toString(36).slice(2)}`,
                 kind: "benefit",
@@ -194,6 +199,7 @@ export default function AdminChits() {
                 name: form.name,
                 description: form.description,
                 perks,
+                maxSelectablePerks: perks.length > 0 ? Number(form.maxSelectablePerks) : 0,
                 packageAmount: Number(form.packageAmount),
                 tenureMonths,
                 startDate: form.startDate,
@@ -214,11 +220,17 @@ export default function AdminChits() {
 
     const handleDelete = async (scheme: ChitScheme) => {
         if ((scheme.memberCount ?? 0) > 0) return;
-        if (!window.confirm(`Delete the scheme “${scheme.name}”? Only schemes with no enrollments can be deleted.`)) return;
+        setPendingDelete(scheme);
+    };
+
+    const confirmDelete = async () => {
+        if (!pendingDelete) return;
+        const scheme = pendingDelete;
         try {
             setDeletingId(scheme.chitId);
             await deleteChit(scheme.chitId);
             showAlert({ type: "success", message: "Scheme deleted." });
+            setPendingDelete(null);
             await loadSchemes(true);
         } catch (error) {
             showAlert({ type: "error", message: error instanceof Error ? error.message : "Unable to delete this scheme." });
@@ -261,7 +273,7 @@ export default function AdminChits() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                                 <h3 className="font-semibold text-gray-900">Scheme perks</h3>
-                                <p className="text-xs font-normal text-gray-500">Add benefit text or a flat/percentage discount. Customers must choose one when joining.</p>
+                                <p className="text-xs font-normal text-gray-500">Add benefit text or a flat/percentage discount. Customers pay the full package amount; chosen perks are available after all installments are paid.</p>
                             </div>
                             <button type="button" onClick={addPerk} disabled={form.perks.length >= 10} className="rounded-lg border border-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-[var(--color-primary)] disabled:opacity-40">+ Add perk</button>
                         </div>
@@ -286,9 +298,26 @@ export default function AdminChits() {
                                         <input className={fieldClass} required type="number" min="0.01" step="0.01" max={perk.discountType === "percentage" ? 99.99 : undefined} value={perk.discountValue} onChange={(event) => updatePerk(perk.key, { discountValue: event.target.value })} />
                                     </label>
                                 </div>}
-                                <button type="button" onClick={() => setForm((current) => ({ ...current, perks: current.perks.filter((item) => item.key !== perk.key) }))} aria-label={`Remove perk ${index + 1}`} className="rounded-lg px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Remove</button>
+                                <button type="button" onClick={() => setForm((current) => {
+                                    const perks = current.perks.filter((item) => item.key !== perk.key);
+                                    return {
+                                        ...current,
+                                        perks,
+                                        maxSelectablePerks: String(perks.length
+                                            ? Math.min(Number(current.maxSelectablePerks) || 1, perks.length)
+                                            : 1),
+                                    };
+                                })} aria-label={`Remove perk ${index + 1}`} className="rounded-lg px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Remove</button>
                             </div>
                         ))}
+                        {form.perks.length > 0 && <label className="block max-w-xs text-sm font-medium">Maximum perks per enrollment
+                            <select className={fieldClass} required value={form.maxSelectablePerks} onChange={(event) => updateField("maxSelectablePerks", event.target.value)}>
+                                {Array.from({ length: form.perks.length }, (_, index) => index + 1).map((count) => (
+                                    <option key={count} value={count}>{count} {count === 1 ? "perk" : "perks"}</option>
+                                ))}
+                            </select>
+                            <span className="mt-1 block text-xs font-normal text-gray-500">Customers can select up to this number of perks when joining.</span>
+                        </label>}
                     </div>
                     <label className="text-sm font-medium">Tenure (months)
                         <select className={fieldClass} required value={form.tenureMonths} onChange={(event) => updateField("tenureMonths", event.target.value)}>
@@ -300,7 +329,7 @@ export default function AdminChits() {
                     <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
                         Base payable amount: <strong>{currency(payableAmount)}</strong>.
                         <span className="mt-1 block">Monthly installment: <strong>{currency(monthlyAmount)}</strong> for {tenureMonths} months. The final installment is adjusted for rounding.</span>
-                        <span className="mt-1 block">Monthly installments use the full package amount. A selected discount is applied to the final installment only when every installment was received on time.</span>
+                        <span className="mt-1 block">Customers pay the full package amount in installments. Any selected discount perk is a future benefit and is not deducted from these payments.</span>
                     </div>
                 </div>
 
@@ -410,7 +439,7 @@ export default function AdminChits() {
                                     : status === "Upcoming"
                                         ? "bg-blue-50 text-blue-700 ring-blue-600/10"
                                         : "bg-gray-100 text-gray-600 ring-gray-500/10";
-                                const joinOpen = scheme.joinDeadline >= today && scheme.startDate > today;
+                                const joinOpen = scheme.joinDeadline >= today && scheme.endDate >= today;
                                 return (
                                     <article key={scheme.chitId} className="flex min-w-0 flex-col rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-gray-300 hover:shadow-md">
                                         <div className="flex items-start justify-between gap-3">
@@ -421,11 +450,9 @@ export default function AdminChits() {
                                                 <div className="min-w-0">
                                                     <h3 className="truncate font-semibold text-gray-900" title={scheme.name}>{scheme.name}</h3>
                                                     <p className="mt-0.5 text-xs text-gray-500">
-                                        {scheme.perks
-                                            ? `${scheme.perks.length} customer perk${scheme.perks.length === 1 ? "" : "s"}`
-                                            : scheme.discountType === "percentage"
-                                                ? `${scheme.discountValue}% final installment discount`
-                                                : `${currency(scheme.discountValue)} final installment discount`}
+                                        {scheme.perks?.length
+                                            ? `${scheme.perks.length} customer perk${scheme.perks.length === 1 ? "" : "s"} · up to ${scheme.maxSelectablePerks ?? 1} selectable`
+                                            : "No customer perks"}
                                                     </p>
                                                 </div>
                                             </div>
@@ -514,6 +541,16 @@ export default function AdminChits() {
                     </>
                 )}
             </section>
+            <ConfirmDialog
+                open={Boolean(pendingDelete)}
+                title="Delete chit scheme?"
+                description={pendingDelete
+                    ? `Delete "${pendingDelete.name}"? This can only be done when the scheme has no enrollments.`
+                    : undefined}
+                confirmText="Delete scheme"
+                onConfirm={confirmDelete}
+                onCancel={() => setPendingDelete(null)}
+            />
         </div>
     );
 }
