@@ -10,6 +10,7 @@ interface ConfirmDialogProps {
     cancelText?: string;
     message?: ReactNode;
     loading?: boolean;
+    size?: "sm" | "lg";
     onConfirm: () => Promise<void> | void;
     onCancel: () => void;
 }
@@ -21,6 +22,7 @@ export default function ConfirmDialog({
     message,
     confirmText = "Confirm",
     cancelText = "Cancel",
+    size = "sm",
     onConfirm,
     onCancel,
 }: ConfirmDialogProps) {
@@ -40,7 +42,7 @@ export default function ConfirmDialog({
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
-            <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl">
+            <div className={`w-full ${size === "lg" ? "max-w-2xl" : "max-w-sm"} rounded-xl bg-white p-5 shadow-xl`}>
                 <h3 className="text-lg font-semibold text-[var(--color-primary)]">
                     {title}
                 </h3>

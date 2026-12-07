@@ -62,9 +62,11 @@ import AdminComboPackagePage from "../pages/admin/AdminComboPackagePage";
 import AdminComboPackagesPage from "../pages/admin/AdminComboPackagesPage";
 import AdminEditComboPackagePage from "../pages/admin/AdminEditComboPackagePage";
 import AdminAccountCreditReportPage from "../pages/admin/reports/AdminAccountCreditReportPage";
+import AdminChitCreditReportPage from "../pages/admin/reports/AdminChitCreditReportPage";
 import AdminFlashSale from "../pages/admin/AdminFlashSale";
 import FlashSales from "../pages/FlashSales";
 import Chits from "../pages/Chits";
+import MyChits from "../pages/MyChits";
 import AdminChits from "../pages/admin/AdminChits";
 import AdminChitDetails from "../pages/admin/AdminChitDetails";
 import GoogleReviews from "../pages/GoogleReviews";
@@ -109,6 +111,7 @@ export default function AppRoutes() {
             <Route path="/orders" element={<MyOrders />} />
             <Route path="/orders/:orderId" element={<OrderDetails />} />
             <Route path="/profile" element={<Profile />} />
+            <Route path="/my-chits" element={<MyChits />} />
             <Route path="/orders/:orderId/adjust" element={<AdjustOrder />} />
             <Route path="/bulk-order" element={<BulkOrder />} />
             <Route path="/bulk-order/success/:orderId" element={<BulkOrderSuccess />} />
@@ -150,6 +153,7 @@ export default function AppRoutes() {
             <Route path="/admin/combo-packages" element={<AdminComboPackagesPage />} />
             <Route path="/admin/combo-packages/edit/:comboId" element={<AdminEditComboPackagePage />} />
             <Route path="/admin/reports/account-credits" element={<AdminAccountCreditReportPage />} />
+            <Route path="/admin/reports/chit-credits" element={<AdminChitCreditReportPage />} />
             <Route path="/admin/flash-sales" element={<AdminFlashSale />} />
             <Route path="/admin/chits" element={<AdminChits />} />
             <Route path="/admin/chits/:chitId" element={<AdminChitDetails />} />

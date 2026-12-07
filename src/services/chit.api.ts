@@ -1,5 +1,5 @@
 import { apiFetch } from "./api";
-import type { ChitScheme, MyChit } from "../types/chit";
+import type { ChitMember, ChitScheme, MyChit } from "../types/chit";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL_V1;
 
@@ -11,17 +11,17 @@ export function listMyChits(): Promise<MyChit[]> {
     return apiFetch("/chits/mine", {}, API_BASE_URL);
 }
 
-export function joinChit(chitId: string, quantity = 1, perkId?: string) {
+export function joinChit(chitId: string, quantity = 1, perkIds: string[] = []) {
     return apiFetch(`/chits/${encodeURIComponent(chitId)}/join`, {
         method: "POST",
-        body: JSON.stringify({ quantity, ...(perkId ? { perkId } : {}) }),
+        body: JSON.stringify({ quantity, perkIds }),
     }, API_BASE_URL);
 }
 
-export function updateChitMembership(chitId: string, membershipId: string, quantity: number, perkId?: string) {
+export function updateChitMembership(chitId: string, membershipId: string, quantity: number, perkIds: string[] = []) {
     return apiFetch(`/chits/${encodeURIComponent(chitId)}/members/${encodeURIComponent(membershipId)}`, {
         method: "PATCH",
-        body: JSON.stringify({ quantity, ...(perkId ? { perkId } : {}) }),
+        body: JSON.stringify({ quantity, perkIds }),
     }, API_BASE_URL);
 }
 
@@ -50,6 +50,7 @@ export function createChit(payload: {
         discountType?: "flat" | "percentage";
         discountValue?: number;
     }[];
+    maxSelectablePerks?: number;
 }): Promise<ChitScheme> {
     return apiFetch("/admin/chits", {
         method: "POST",
@@ -77,6 +78,28 @@ export function recordChitPayment(
         `/admin/chits/${encodeURIComponent(chitId)}/members/${encodeURIComponent(membershipId)}/payments`,
         {
             method: "POST",
+            body: JSON.stringify(payload),
+        },
+        API_BASE_URL
+    );
+}
+
+export function editChitPayment(
+    chitId: string,
+    membershipId: string,
+    payload: {
+        dueDate: string;
+        paymentIndex: number;
+        amount: number;
+        receivedDate: string;
+        paidIntoAccountId: string;
+        note?: string;
+    }
+): Promise<ChitMember> {
+    return apiFetch(
+        `/admin/chits/${encodeURIComponent(chitId)}/members/${encodeURIComponent(membershipId)}/payments`,
+        {
+            method: "PATCH",
             body: JSON.stringify(payload),
         },
         API_BASE_URL

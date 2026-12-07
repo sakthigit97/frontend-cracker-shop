@@ -181,6 +181,13 @@ export default function Header() {
       to: "/orders",
       icon: <FaClipboardList />,
     },
+    ...(user?.role === "USER"
+      ? [{
+        label: "My Chit Schemes",
+        to: "/my-chits",
+        icon: <FaCoins />,
+      }]
+      : []),
     ...(isEnableBulkOrder && profile?.isBulkUser
       ? [
         {
@@ -265,6 +272,13 @@ export default function Header() {
       to: "/orders",
       icon: <FaClipboardList />,
     },
+    ...(user?.role === "USER"
+      ? [{
+        label: "My Chit Schemes",
+        to: "/my-chits",
+        icon: <FaCoins />,
+      }]
+      : []),
     ...(isEnableBulkOrder && profile?.isBulkUser
       ? [
         {

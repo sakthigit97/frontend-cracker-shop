@@ -145,6 +145,11 @@ export default function AdminHeader() {
       icon: <FaChartBar />,
     },
     {
+      label: "Chit Credit Report",
+      to: "/admin/reports/chit-credits",
+      icon: <FaChartBar />,
+    },
+    {
       label: "Revenue Report",
       to: "/admin/reports/revenue",
       icon: <FaChartBar />,
@@ -229,6 +234,11 @@ export default function AdminHeader() {
     {
       label: "Credit Report",
       to: "/admin/reports/account-credits",
+      icon: <FaChartBar />,
+    },
+    {
+      label: "Chit Credit Report",
+      to: "/admin/reports/chit-credits",
       icon: <FaChartBar />,
     },
     {

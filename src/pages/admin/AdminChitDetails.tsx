@@ -10,10 +10,11 @@ import {
     FaUsers,
 } from "react-icons/fa";
 import { useAlert } from "../../store/alert.store";
-import { cancelChitMembership, recordChitPayment, updateChitMembership } from "../../services/chit.api";
-import type { ChitMember } from "../../types/chit";
+import { cancelChitMembership, editChitPayment, recordChitPayment, updateChitMembership } from "../../services/chit.api";
+import type { ChitMember, ChitPayment } from "../../types/chit";
 import { useChitStore } from "../../store/chit.store";
 import { useConfigStore } from "../../store/config.store";
+import ConfirmDialog from "../../components/ui/ConfirmDialog";
 
 const EMPTY_MEMBERS: ChitMember[] = [];
 // recordId is the actual DynamoDB key. Prefer it so legacy memberships whose
@@ -49,17 +50,51 @@ function countOverdueMonths(member: ChitMember, asOf: string) {
     }).length;
 }
 
-function installmentPaidOnTime(installment: ChitMember["installments"][number]) {
-    const dates = (installment.paymentHistory ?? [])
-        .map((payment) => payment.receivedDate || payment.receivedAt?.slice(0, 10))
-        .filter((date): date is string => Boolean(date))
-        .sort();
-    return installment.status === "paid" && dates.length > 0 && dates[dates.length - 1] <= installment.dueDate;
+function isLateInstallment(installment: ChitMember["installments"][number], asOf: string) {
+    if (installment.status === "paid") {
+        const dates = (installment.paymentHistory ?? [])
+            .map((payment) => payment.receivedDate || payment.receivedAt?.slice(0, 10))
+            .filter((date): date is string => Boolean(date))
+            .sort();
+        return dates.length > 0 && dates[dates.length - 1] > installment.dueDate;
+    }
+    return installment.dueDate < asOf;
 }
 
-function finalDiscountEligible(member: ChitMember, receivedDate?: string) {
-    const final = member.installments.at(-1);
-    return Boolean(final && (member.discountAmount ?? 0) > 0 && member.installments.slice(0, -1).every(installmentPaidOnTime) && (!receivedDate || receivedDate <= final.dueDate));
+function selectedPerkLabels(member: ChitMember) {
+    return member.selectedPerkLabels?.length
+        ? member.selectedPerkLabels
+        : member.selectedPerkLabel
+            ? [member.selectedPerkLabel]
+            : [];
+}
+
+interface PaymentEditForm {
+    amount: string;
+    receivedDate: string;
+    paidIntoAccountId: string;
+    note: string;
+}
+
+interface PaymentAccountOption {
+    id: string;
+    isActive?: boolean;
+    name?: string;
+    bankName?: string;
+    upiId?: string;
+    accountNumber?: string;
+}
+
+function isPaymentAccountOption(value: unknown): value is PaymentAccountOption {
+    if (typeof value !== "object" || value === null || !("id" in value) || typeof value.id !== "string") {
+        return false;
+    }
+    const account = value as Record<string, unknown>;
+    return ["isActive", "name", "bankName", "upiId", "accountNumber"].every((key) => {
+        if (!(key in account)) return true;
+        const field = account[key];
+        return key === "isActive" ? typeof field === "boolean" : typeof field === "string";
+    });
 }
 
 export default function AdminChitDetails() {
@@ -77,10 +112,15 @@ export default function AdminChitDetails() {
     const [accountIds, setAccountIds] = useState<Record<string, string>>({});
     const [editingMembershipId, setEditingMembershipId] = useState<string | null>(null);
     const [editQuantities, setEditQuantities] = useState<Record<string, number>>({});
-    const [editPerks, setEditPerks] = useState<Record<string, string>>({});
+    const [editPerks, setEditPerks] = useState<Record<string, string[]>>({});
+    const [pendingCancellation, setPendingCancellation] = useState<ChitMember | null>(null);
+    const [editingPayment, setEditingPayment] = useState<{ member: ChitMember; dueDate: string; index: number; key: string } | null>(null);
+    const [paymentEditForm, setPaymentEditForm] = useState<PaymentEditForm | null>(null);
     const config = useConfigStore((state) => state.config);
     const loadConfig = useConfigStore((state) => state.loadConfig);
-    const paymentAccounts = Array.isArray(config?.paymentAccounts) ? config.paymentAccounts.filter((account: any) => account.isActive !== false) : [];
+    const paymentAccounts = Array.isArray(config?.paymentAccounts)
+        ? config.paymentAccounts.filter(isPaymentAccountOption).filter((account) => account.isActive !== false)
+        : [];
     const [search, setSearch] = useState("");
     const hasLoadedScheme = useRef(false);
 
@@ -118,10 +158,7 @@ export default function AdminChitDetails() {
         installment: ChitMember["installments"][number],
         key: string
     ) => {
-        const discount = installment.dueDate === member.installments.at(-1)?.dueDate && finalDiscountEligible(member, receivedDates[key] || today())
-            ? member.discountAmount ?? 0
-            : 0;
-        const amount = installment.amount - installment.paidAmount - (installment.discountApplied ?? 0) - discount;
+        const amount = installment.amount - installment.paidAmount;
         try {
             setSavingKey(key);
             const updatedMember: ChitMember = await recordChitPayment(chitId, membershipKey(member), {
@@ -131,13 +168,13 @@ export default function AdminChitDetails() {
                 receivedDate: receivedDates[key] || today(),
                 paidIntoAccountId: accountIds[key] || "",
             });
-            const payoutCredited = updatedMember.installments.every(
-                (item) => item.status === "paid" && item.paidAmount + (item.discountApplied ?? 0) >= item.amount
+            const readyForPayout = updatedMember.payoutStatus === "ready" || updatedMember.installments.every(
+                (item) => item.status === "paid" && item.paidAmount >= item.amount
             );
             showAlert({
                 type: "success",
-                message: payoutCredited
-                    ? `Final payment recorded. ${currency((scheme?.packageAmount ?? 0) * (member.quantity ?? 1))} credited to the user's chit balance.`
+                message: readyForPayout
+                    ? "Final payment recorded. This enrollment is ready for payout."
                     : "Payment recorded.",
             });
             await load(true);
@@ -155,7 +192,7 @@ export default function AdminChitDetails() {
     const saveMembership = async (member: ChitMember) => {
         const id = membershipKey(member);
         try {
-            await updateChitMembership(chitId, id, editQuantities[id] ?? member.quantity ?? 1, editPerks[id] ?? member.selectedPerkId);
+            await updateChitMembership(chitId, id, editQuantities[id] ?? member.quantity ?? 1, editPerks[id] ?? member.selectedPerkIds ?? (member.selectedPerkId ? [member.selectedPerkId] : []));
             setEditingMembershipId(null);
             showAlert({ type: "success", message: "Scheme enrollment updated." });
             await load(true);
@@ -165,19 +202,65 @@ export default function AdminChitDetails() {
     };
 
     const cancelMembership = async (member: ChitMember) => {
-        if (!window.confirm(`Cancel ${member.name}'s enrollment? This is allowed only before any payment is recorded.`)) return;
+        setPendingCancellation(member);
+    };
+
+    const confirmCancelMembership = async () => {
+        if (!pendingCancellation) return;
         try {
-            await cancelChitMembership(chitId, membershipKey(member));
-            showAlert({ type: "success", message: "Scheme enrollment cancelled." });
+            const result = await cancelChitMembership(chitId, membershipKey(pendingCancellation));
+            const settlementAmount = Number(result?.settlementAmount ?? pendingCancellation.settlementAmount ?? 0);
+            showAlert({
+                type: "success",
+                message: settlementAmount > 0
+                    ? `Enrollment cancelled. ${currency(settlementAmount)} recorded for offline cracker settlement.`
+                    : "Scheme enrollment cancelled.",
+            });
+            setPendingCancellation(null);
             await load(true);
         } catch (error) {
             showAlert({ type: "error", message: error instanceof Error ? error.message : "Unable to cancel the enrollment." });
         }
     };
 
+    const beginEditPayment = (member: ChitMember, dueDate: string, payment: ChitPayment, index: number) => {
+        const key = `${membershipKey(member)}:${dueDate}:${index}`;
+        setEditingPayment({ member, dueDate, index, key });
+        setPaymentEditForm({
+            amount: String(payment.amount),
+            receivedDate: payment.receivedDate ?? payment.receivedAt.slice(0, 10),
+            paidIntoAccountId: payment.paidIntoAccountId ?? "",
+            note: payment.note ?? "",
+        });
+    };
+
+    const savePaymentEdit = async () => {
+        if (!editingPayment || !paymentEditForm) return;
+        try {
+            setSavingKey(editingPayment.key);
+            await editChitPayment(chitId, membershipKey(editingPayment.member), {
+                dueDate: editingPayment.dueDate,
+                paymentIndex: editingPayment.index,
+                amount: Number(paymentEditForm.amount),
+                receivedDate: paymentEditForm.receivedDate,
+                paidIntoAccountId: paymentEditForm.paidIntoAccountId,
+                note: paymentEditForm.note,
+            });
+            setEditingPayment(null);
+            setPaymentEditForm(null);
+            showAlert({ type: "success", message: "Payment record corrected. The original values remain in the audit history." });
+            await load(true);
+        } catch (error) {
+            console.error("Unable to correct chit payment:", error);
+            showAlert({ type: "error", message: error instanceof Error ? error.message : "Unable to correct the payment record." });
+        } finally {
+            setSavingKey(null);
+        }
+    };
+
     const accountLabel = (id?: string) => {
         if (!id) return "";
-        const account = (config?.paymentAccounts ?? []).find((item: any) => item.id === id);
+        const account = paymentAccounts.find((item) => item.id === id);
         return account ? (account.name || account.bankName || account.upiId || account.accountNumber || account.id) : id;
     };
 
@@ -232,10 +315,11 @@ export default function AdminChitDetails() {
                     </header>
 
                     <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
-                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                             {[
                                 ["Total payable", currency(scheme.payableAmount), "bg-amber-50 text-amber-900"],
                                 ["Monthly installment", currency(scheme.monthlyAmount), "bg-blue-50 text-blue-900"],
+                                ["Tenure", `${scheme.tenureMonths ?? Math.ceil(scheme.payableAmount / scheme.monthlyAmount)} months`, "bg-emerald-50 text-emerald-900"],
                                 ["Payment starts", dateLabel(scheme.startDate), "bg-gray-50 text-gray-900"],
                                 ["Payment ends", dateLabel(scheme.endDate), "bg-gray-50 text-gray-900"],
                             ].map(([label, value, color]) => (
@@ -283,31 +367,33 @@ export default function AdminChitDetails() {
                             </div>
                         ) : filteredMembers.map((member) => {
                             const memberId = membershipKey(member);
-                            const canManage = member.totalPaid === 0 && member.installments.every((item) => item.status === "pending" && item.paidAmount === 0 && item.paymentHistory.length === 0);
+                            const canManage = member.membershipStatus !== "cancelled" && member.totalPaid === 0 && member.installments.every((item) => item.status === "pending" && item.paidAmount === 0 && item.paymentHistory.length === 0);
                             const isEditing = editingMembershipId === memberId;
                             const nextInstallment = member.installments.find(
                                 (installment) => installment.status !== "paid"
                             );
-                            const selectedReceivedDate = nextInstallment ? receivedDates[`${memberId}:${nextInstallment.dueDate}`] || today() : today();
-                            const nextDiscount = nextInstallment?.dueDate === member.installments.at(-1)?.dueDate && finalDiscountEligible(member, selectedReceivedDate)
-                                ? member.discountAmount ?? 0
-                                : 0;
-                            const effectivePayableAmount = Math.max(0, member.payableAmount - nextDiscount);
-                            const remaining = Math.max(0, effectivePayableAmount - member.totalPaid);
+                            const effectivePayableAmount = member.payableAmount;
+                            const remaining = member.membershipStatus === "cancelled"
+                                ? 0
+                                : Math.max(0, effectivePayableAmount - member.totalPaid);
                             const nextOutstanding = nextInstallment
-                                ? nextInstallment.amount - nextInstallment.paidAmount - (nextInstallment.discountApplied ?? 0) - nextDiscount
+                                ? nextInstallment.amount - nextInstallment.paidAmount
                                 : 0;
-                            const progress = effectivePayableAmount > 0
-                                ? Math.min(100, Math.round(member.totalPaid / effectivePayableAmount * 100))
-                                : 0;
+                            const completedCount = member.installments.filter((item) => item.status === "paid").length;
+                            const progress = member.installments.length ? completedCount / member.installments.length * 100 : 0;
                             const nextKey = nextInstallment
                                 ? `${memberId}:${nextInstallment.dueDate}`
                                 : "";
                             const isOverdue = Boolean(
-                                nextInstallment && nextInstallment.dueDate < today()
+                                nextInstallment && isLateInstallment(nextInstallment, today())
                             );
                             const overdueMonths = countOverdueMonths(member, today());
                             const eligibleMonth = member.installments.find((item) => item.status !== "paid" && item.dueDate.slice(0, 7) <= today().slice(0, 7))?.dueDate;
+                            const chosenPerks = selectedPerkLabels(member);
+                            const memberMaxSelectablePerks = Math.min(scheme.maxSelectablePerks ?? ((scheme.perks?.length ?? 0) ? 1 : 0), scheme.perks?.length ?? 0);
+                            const historyEntries = member.installments.flatMap((installment) =>
+                                installment.paymentHistory.map((payment, index) => ({ installment, payment, index }))
+                            ).sort((a, b) => b.payment.receivedAt.localeCompare(a.payment.receivedAt));
                             return (
                                 <article key={memberId} className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
                                     <div className="p-5 sm:p-6">
@@ -319,10 +405,11 @@ export default function AdminChitDetails() {
                                                 <div className="min-w-0">
                                                     <h3 className="truncate font-semibold text-gray-900">{member.name || "Customer"}</h3>
                                                     <p className="mt-0.5 text-sm text-gray-500">{member.phone}</p>
-                                                    {member.selectedPerkLabel && <p className="mt-1 text-xs font-medium text-emerald-700">Selected perk: {member.selectedPerkLabel}</p>}
+                                                    {chosenPerks.length > 0 && <p className="mt-1 text-xs font-medium text-emerald-700">Selected perks: {chosenPerks.join(", ")}</p>}
                                                     <p className="mt-1 text-xs text-gray-400">
                                                         Joined {new Date(member.joinedAt).toLocaleDateString("en-IN")} · Quantity {member.quantity ?? 1}
                                                     </p>
+                                                    {member.membershipStatus === "cancelled" ? <span className="mt-2 inline-flex rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">Cancelled</span> : member.payoutStatus === "ready" && <span className="mt-2 inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">Ready for payout</span>}
                                                 </div>
                                             </div>
                                             <div className={`grid grid-cols-2 gap-2 sm:min-w-80 ${overdueMonths > 0 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
@@ -334,41 +421,68 @@ export default function AdminChitDetails() {
                                                     <p className={`text-xs ${remaining > 0 ? "text-amber-700" : "text-gray-500"}`}>Remaining</p>
                                                     <p className={`mt-0.5 font-semibold ${remaining > 0 ? "text-amber-950" : "text-gray-700"}`}>{currency(remaining)}</p>
                                                 </div>
-                                                {overdueMonths > 0 && <div className="rounded-xl bg-rose-50 px-3 py-2">
-                                                    <p className="text-xs text-rose-700">Overdue months</p>
-                                                    <p className="mt-0.5 font-semibold text-rose-900">{overdueMonths}</p>
+                                                {overdueMonths > 0 && <div className="rounded-xl bg-amber-100 px-3 py-2">
+                                                    <p className="text-xs text-amber-800">Overdue months</p>
+                                                    <p className="mt-0.5 font-semibold text-amber-950">{overdueMonths}</p>
                                                 </div>}
                                             </div>
                                         </div>
+
+                                        {member.membershipStatus === "cancelled" && <div className="mt-4 rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
+                                            Enrollment cancelled. Offline cracker settlement recorded for completed installments: <strong>{currency(member.settlementAmount ?? 0)}</strong>. Payment records are retained.
+                                        </div>}
 
                                         {canManage && <div className="mt-4 rounded-xl border border-gray-200 p-3">
                                             {isEditing ? <div className="grid gap-3 sm:grid-cols-2">
                                                 <label className="text-xs font-medium text-gray-600">Quantity
                                                     <input type="number" min="1" step="1" value={editQuantities[memberId] ?? member.quantity ?? 1} onChange={(event) => setEditQuantities((state) => ({ ...state, [memberId]: Math.max(1, Number(event.target.value) || 1) }))} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
                                                 </label>
-                                                {(scheme.perks?.length ?? 0) > 1 && <label className="text-xs font-medium text-gray-600">Selected perk
-                                                    <select value={editPerks[memberId] ?? member.selectedPerkId ?? ""} onChange={(event) => setEditPerks((state) => ({ ...state, [memberId]: event.target.value }))} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
-                                                        <option value="">Choose one perk</option>
-                                                        {scheme.perks?.map((perk) => <option key={perk.id} value={perk.id}>{perk.label}</option>)}
-                                                    </select>
-                                                </label>}
+                                                {(scheme.perks?.length ?? 0) > 0 && <fieldset className="text-xs font-medium text-gray-600">
+                                                    <legend>Selected perks (up to {memberMaxSelectablePerks})</legend>
+                                                    <div className="mt-2 space-y-2">
+                                                        {scheme.perks?.map((perk) => {
+                                                            const selected = editPerks[memberId] ?? member.selectedPerkIds ?? (member.selectedPerkId ? [member.selectedPerkId] : []);
+                                                            const checked = selected.includes(perk.id);
+                                                            return <label key={perk.id} className="flex items-start gap-2">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={checked}
+                                                                    disabled={!checked && selected.length >= memberMaxSelectablePerks}
+                                                                    onChange={(event) => setEditPerks((state) => {
+                                                                        const current = state[memberId] ?? member.selectedPerkIds ?? (member.selectedPerkId ? [member.selectedPerkId] : []);
+                                                                        return {
+                                                                            ...state,
+                                                                            [memberId]: event.target.checked
+                                                                                ? [...current, perk.id]
+                                                                                : current.filter((value) => value !== perk.id),
+                                                                        };
+                                                                    })}
+                                                                />
+                                                                <span>{perk.label}</span>
+                                                            </label>;
+                                                        })}
+                                                    </div>
+                                                </fieldset>}
                                                 <div className="flex flex-wrap gap-2 sm:col-span-2">
                                                     <button type="button" onClick={() => void saveMembership(member)} className="rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white">Save changes</button>
                                                     <button type="button" onClick={() => setEditingMembershipId(null)} className="rounded-lg border px-3 py-2 text-sm font-medium">Keep as is</button>
                                                 </div>
                                             </div> : <div className="flex flex-wrap items-center justify-between gap-2">
-                                                <p className="text-xs text-gray-600">This enrollment can be changed or cancelled until its first payment.</p>
+                                                <p className="text-xs text-gray-600">This enrollment can be edited until its first payment.</p>
                                                 <div className="flex gap-2">
-                                                    <button type="button" onClick={() => { setEditingMembershipId(memberId); setEditQuantities((state) => ({ ...state, [memberId]: member.quantity ?? 1 })); setEditPerks((state) => ({ ...state, [memberId]: member.selectedPerkId ?? "" })); }} className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700">Edit</button>
-                                                    <button type="button" onClick={() => void cancelMembership(member)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">Cancel enrollment</button>
+                                                    <button type="button" onClick={() => { setEditingMembershipId(memberId); setEditQuantities((state) => ({ ...state, [memberId]: member.quantity ?? 1 })); setEditPerks((state) => ({ ...state, [memberId]: member.selectedPerkIds ?? (member.selectedPerkId ? [member.selectedPerkId] : []) })); }} className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700">Edit enrollment</button>
                                                 </div>
                                             </div>}
+                                        </div>}
+                                        {member.membershipStatus !== "cancelled" && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-100 bg-rose-50/50 p-3">
+                                            <p className="text-xs text-gray-600">Admin cancellation preserves payment history and records completed installments for offline cracker settlement.</p>
+                                            <button type="button" onClick={() => void cancelMembership(member)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">Cancel enrollment</button>
                                         </div>}
 
                                         <div className="mt-5">
                                             <div className="mb-2 flex items-center justify-between text-xs text-gray-500">
                                                 <span>Payment progress</span>
-                                                <span className="font-semibold text-gray-700">{progress}%</span>
+                                                <span className="font-semibold text-gray-700">{completedCount} out of {member.installments.length} completed</span>
                                             </div>
                                             <div className="h-2 overflow-hidden rounded-full bg-gray-100">
                                                 <div
@@ -378,34 +492,34 @@ export default function AdminChitDetails() {
                                             </div>
                                             <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Monthly installment status">
                                                 {member.installments.map((item) => {
-                                                    const status = item.status === "paid" ? "Paid" : item.dueDate === eligibleMonth ? "Eligible" : "Not eligible";
-                                                    const color = status === "Paid" ? "bg-emerald-100 text-emerald-800" : status === "Eligible" ? "bg-orange-100 text-orange-800" : "bg-rose-100 text-rose-800";
+                                                    const late = isLateInstallment(item, today());
+                                                    const status = late ? "Overdue" : item.status === "paid" ? "Paid" : item.dueDate === eligibleMonth ? "Due" : "Upcoming";
+                                                    const color = late ? "bg-amber-100 text-amber-900" : status === "Paid" ? "bg-emerald-100 text-emerald-800" : status === "Due" ? "bg-orange-100 text-orange-800" : "bg-gray-100 text-gray-600";
                                                     return <span key={item.dueDate} title={`${dateLabel(item.dueDate)}: ${status}`} className={`rounded-full px-2 py-1 text-xs font-semibold ${color}`}>{new Date(`${item.dueDate}T00:00:00`).toLocaleDateString("en-IN", { month: "short" })}</span>;
                                                 })}
                                             </div>
                                         </div>
 
-                                        {nextInstallment ? (
-                                            <div className={`mt-5 rounded-xl border p-4 ${isOverdue ? "border-rose-200 bg-rose-50/60" : "border-gray-200 bg-gray-50/70"}`}>
+                                        {member.membershipStatus !== "cancelled" && (nextInstallment ? (
+                                            <div className={`mt-5 rounded-xl border p-4 ${isOverdue ? "border-amber-200 bg-amber-50/60" : "border-gray-200 bg-gray-50/70"}`}>
                                                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                                                     <div>
                                                         <div className="flex flex-wrap items-center gap-2">
                                                             <p className="text-sm font-semibold text-gray-900">
                                                                 {isOverdue ? "Overdue installment" : "Next installment"}
                                                             </p>
-                                                            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${isOverdue ? "bg-rose-100 text-rose-700" : "bg-blue-100 text-blue-700"}`}>
+                                                            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${isOverdue ? "bg-amber-100 text-amber-900" : "bg-blue-100 text-blue-700"}`}>
                                                                 <FaCalendarAlt className="mr-1 inline" />
-                                                                {dateLabel(nextInstallment.dueDate)}
+                                                                Due on or before {dateLabel(nextInstallment.dueDate)}
                                                             </span>
                                                         </div>
                                                         <p className="mt-1 text-sm text-gray-600">
                                                             {currency(nextOutstanding)} remaining of {currency(nextInstallment.amount)}
-                                                            {nextDiscount > 0 ? ` (includes ${currency(nextDiscount)} on-time discount)` : ""}
                                                         </p>
                                                     </div>
                                                     <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-700">
                                                         <FaClock className="text-gray-400" />
-                                                        {member.installments.filter((item) => item.status === "paid").length} of {member.installments.length} installments paid
+                                                        {completedCount} out of {member.installments.length} completed
                                                     </span>
                                                 </div>
                                                 <form
@@ -421,17 +535,19 @@ export default function AdminChitDetails() {
                                                     <label className="text-xs text-gray-500">Paid into
                                                         <select aria-label={`Paid into account for ${member.name}`} required value={accountIds[nextKey] ?? ""} onChange={(event) => setAccountIds((state) => ({ ...state, [nextKey]: event.target.value }))} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm">
                                                             <option value="">Select active account</option>
-                                                            {paymentAccounts.map((account: any) => <option key={account.id} value={account.id}>{account.name || account.bankName || account.upiId || account.accountNumber || account.id}</option>)}
+                                                            {paymentAccounts.map((account) => <option key={account.id} value={account.id}>{account.name || account.bankName || account.upiId || account.accountNumber || account.id}</option>)}
                                                         </select>
                                                     </label>
-                                                    <input
-                                                        aria-label={`Payment note for ${dateLabel(nextInstallment.dueDate)}`}
-                                                        maxLength={120}
-                                                        placeholder="Optional payment note"
-                                                        value={notes[nextKey] ?? ""}
-                                                        onChange={(event) => setNotes((current) => ({ ...current, [nextKey]: event.target.value }))}
-                                                        className="h-[42px] min-w-0 rounded-lg border border-gray-300 bg-white px-3 text-sm outline-none focus:border-[var(--color-primary)]"
-                                                    />
+                                                    <label className="text-xs text-gray-500">Payment note
+                                                        <input
+                                                            aria-label={`Payment note for ${dateLabel(nextInstallment.dueDate)}`}
+                                                            maxLength={120}
+                                                            placeholder="Optional payment note"
+                                                            value={notes[nextKey] ?? ""}
+                                                            onChange={(event) => setNotes((current) => ({ ...current, [nextKey]: event.target.value }))}
+                                                            className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]"
+                                                        />
+                                                    </label>
                                                     <button
                                                         type="submit"
                                                         disabled={savingKey === nextKey || paymentAccounts.length === 0 || nextInstallment.dueDate.slice(0, 7) > today().slice(0, 7)}
@@ -444,47 +560,66 @@ export default function AdminChitDetails() {
                                         ) : (
                                             <div className="mt-5 flex items-center gap-2 rounded-xl bg-emerald-50 p-4 text-sm font-medium text-emerald-800">
                                                 <FaCheckCircle />
-                                                This member has completed all installments.
+                                                {member.payoutStatus === "ready" ? "This enrollment is ready for payout." : "All installments are complete."}
                                             </div>
-                                        )}
+                                        ))}
 
                                         <details className="group mt-4 rounded-xl border border-gray-200">
                                             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-semibold text-gray-800">
-                                                <span>Installment & payment history</span>
+                                                <span>Payment audit history</span>
                                                 <span className="flex items-center gap-2 text-xs font-normal text-gray-500">
-                                                    {member.installments.length} installments
+                                                    {historyEntries.length} payments
                                                     <FaChevronDown className="transition group-open:rotate-180" />
                                                 </span>
                                             </summary>
-                                            <div className="space-y-2 border-t border-gray-100 p-3 sm:p-4">
-                                                {member.installments.map((installment) => {
-                                                    const outstanding = installment.amount - installment.paidAmount - (installment.discountApplied ?? 0);
-                                                    const overdue = installment.status !== "paid" && installment.dueDate < today();
+                                            <div className="space-y-0 border-t border-gray-100 p-3 sm:p-4">
+                                                {historyEntries.length === 0 ? <p className="rounded-lg bg-gray-50 p-3 text-sm text-gray-500">No payments have been recorded yet.</p> : historyEntries.map(({ installment, payment, index }) => {
+                                                    const key = `${memberId}:${installment.dueDate}:${index}`;
+                                                    const late = (payment.receivedDate ?? payment.receivedAt.slice(0, 10)) > installment.dueDate;
+                                                    const isEditingThisPayment = editingPayment?.key === key;
                                                     return (
-                                                        <div key={installment.dueDate} className="rounded-lg bg-gray-50 p-3 sm:flex sm:items-start sm:justify-between sm:gap-4">
-                                                            <div>
+                                                        <div key={`${installment.dueDate}-${payment.paymentId ?? index}`} className="relative ml-2 border-l-2 border-emerald-100 py-2 pl-5 last:border-transparent">
+                                                            <span className={`absolute -left-[9px] top-5 h-4 w-4 rounded-full border-2 bg-white ${late ? "border-amber-500" : "border-emerald-500"}`} aria-hidden="true" />
+                                                            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
+                                                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                                                <div>
                                                                 <div className="flex flex-wrap items-center gap-2">
-                                                                    <span className="text-sm font-semibold text-gray-800">Due {dateLabel(installment.dueDate)}</span>
-                                                                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${installment.status === "paid" ? "bg-emerald-100 text-emerald-700" : overdue ? "bg-rose-100 text-rose-700" : installment.status === "partial" ? "bg-amber-100 text-amber-800" : "bg-gray-200 text-gray-600"}`}>
-                                                                        {overdue ? "Overdue" : installment.status}
-                                                                    </span>
+                                                                    <span className="text-sm font-semibold text-gray-800">Installment due {dateLabel(installment.dueDate)}</span>
+                                                                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${late ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-700"}`}>{late ? "Paid late" : "Paid on time"}</span>
                                                                 </div>
-                                                                <p className="mt-1 text-xs text-gray-500">
-                                                                    {currency(installment.paidAmount)} collected{installment.discountApplied ? ` + ${currency(installment.discountApplied)} discount` : ""} of {currency(installment.amount)}
-                                                                    {outstanding > 0 ? ` · ${currency(outstanding)} remaining` : ""}
+                                                                <p className="mt-1 text-sm text-gray-700">
+                                                                    Received {currency(payment.amount)} on {payment.receivedDate ? dateLabel(payment.receivedDate) : new Date(payment.receivedAt).toLocaleDateString("en-IN")} · Collected by {payment.receivedBy}{payment.paidIntoAccount ? ` · Paid into ${payment.paidIntoAccount}` : payment.paidIntoAccountId ? ` · Paid into ${accountLabel(payment.paidIntoAccountId)}` : ""}{payment.note ? ` · ${payment.note}` : ""}
                                                                 </p>
-                                                                {installment.paymentHistory.length > 0 ? (
-                                                                    <div className="mt-2 space-y-1">
-                                                                        {installment.paymentHistory.map((payment, paymentIndex) => (
-                                                                            <p key={`${payment.receivedAt}-${paymentIndex}`} className="text-xs text-gray-500">
-                                                                                Received {currency(payment.amount)} on {payment.receivedDate ? dateLabel(payment.receivedDate) : new Date(payment.receivedAt).toLocaleDateString("en-IN")} · Collected by {payment.receivedBy}{payment.paidIntoAccount ? ` · Paid into ${payment.paidIntoAccount}` : payment.paidIntoAccountId ? ` · Paid into ${accountLabel(payment.paidIntoAccountId)}` : ""}
-                                                                                {payment.note ? ` · ${payment.note}` : ""}
-                                                                            </p>
-                                                                        ))}
-                                                                    </div>
-                                                                ) : (
-                                                                    <p className="mt-2 text-xs text-gray-400">No payment recorded yet.</p>
-                                                                )}
+                                                                </div>
+                                                                {member.membershipStatus !== "cancelled" && !isEditingThisPayment && <button type="button" onClick={() => beginEditPayment(member, installment.dueDate, payment, index)} className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700">Edit payment</button>}
+                                                            </div>
+                                                            {isEditingThisPayment && paymentEditForm && <form className="mt-3 grid gap-2 border-t border-gray-200 pt-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void savePaymentEdit(); }}>
+                                                                <label className="text-xs text-gray-500">Amount received
+                                                                    <input type="number" min="0.01" step="0.01" required value={paymentEditForm.amount} onChange={(event) => setPaymentEditForm((current) => current ? { ...current, amount: event.target.value } : current)} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm" />
+                                                                </label>
+                                                                <label className="text-xs text-gray-500">Received on
+                                                                    <input type="date" max={today()} required value={paymentEditForm.receivedDate} onChange={(event) => setPaymentEditForm((current) => current ? { ...current, receivedDate: event.target.value } : current)} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm" />
+                                                                </label>
+                                                                <label className="text-xs text-gray-500">Paid into
+                                                                    <select required value={paymentEditForm.paidIntoAccountId} onChange={(event) => setPaymentEditForm((current) => current ? { ...current, paidIntoAccountId: event.target.value } : current)} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+                                                                        <option value="">Select active account</option>
+                                                                        {payment.paidIntoAccountId && !paymentAccounts.some((account) => account.id === payment.paidIntoAccountId) && <option value={payment.paidIntoAccountId} disabled>{payment.paidIntoAccount || accountLabel(payment.paidIntoAccountId)} (inactive)</option>}
+                                                                        {paymentAccounts.map((account) => <option key={account.id} value={account.id}>{account.name || account.bankName || account.upiId || account.accountNumber || account.id}</option>)}
+                                                                    </select>
+                                                                </label>
+                                                                <label className="text-xs text-gray-500">Note
+                                                                    <input maxLength={120} value={paymentEditForm.note} onChange={(event) => setPaymentEditForm((current) => current ? { ...current, note: event.target.value } : current)} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm" />
+                                                                </label>
+                                                                <div className="flex gap-2 sm:col-span-2">
+                                                                    <button type="submit" disabled={savingKey === editingPayment?.key || !paymentEditForm.paidIntoAccountId} className="rounded-lg bg-[var(--color-primary)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{savingKey === editingPayment?.key ? "Saving..." : "Save correction"}</button>
+                                                                    <button type="button" onClick={() => { setEditingPayment(null); setPaymentEditForm(null); }} className="rounded-lg border px-3 py-2 text-xs font-medium">Cancel</button>
+                                                                </div>
+                                                            </form>}
+                                                            {(payment.editHistory ?? []).map((edit, editIndex) => (
+                                                                <p key={`${edit.editedAt}-${editIndex}`} className="mt-3 border-t border-gray-200 pt-2 text-xs leading-5 text-amber-900">
+                                                                    Corrected on {new Date(edit.editedAt).toLocaleDateString("en-IN")} by {edit.editedBy}: {currency(edit.previous.amount)} → {currency(edit.updated.amount)}; received date {edit.previous.receivedDate ? dateLabel(edit.previous.receivedDate) : "not recorded"} → {edit.updated.receivedDate ? dateLabel(edit.updated.receivedDate) : "not recorded"}; account {edit.previous.paidIntoAccount || "not recorded"} → {edit.updated.paidIntoAccount || "not recorded"}; note “{edit.previous.note || "none"}” → “{edit.updated.note || "none"}”.
+                                                                </p>
+                                                            ))}
                                                             </div>
                                                         </div>
                                                     );
@@ -498,6 +633,16 @@ export default function AdminChitDetails() {
                     </section>
                 </>
             )}
+            <ConfirmDialog
+                open={Boolean(pendingCancellation)}
+                title="Cancel chit enrollment?"
+                description={pendingCancellation
+                    ? `Cancel ${pendingCancellation.name}'s enrollment? Existing payments and history will be preserved. ${currency(pendingCancellation.installments.filter((item) => item.status === "paid").reduce((total, item) => total + item.paidAmount, 0))} from completed installments will be recorded for offline cracker settlement. No cash refund or wallet credit will be issued.`
+                    : undefined}
+                confirmText="Cancel enrollment"
+                onConfirm={confirmCancelMembership}
+                onCancel={() => setPendingCancellation(null)}
+            />
         </div>
     );
 }
