@@ -7,6 +7,7 @@ import type { MyChit } from "../types/chit";
 import { useChitStore } from "../store/chit.store";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
 import ChitTermsPanel from "../components/chit/ChitTermsPanel";
+import { getChitPerkDisplayLabel, getSelectedChitPerkLabels } from "../utils/chitPerks";
 
 const currency = (amount: number) =>
     `₹${Number(amount || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -51,14 +52,6 @@ function isLateInstallment(installment: MyChit["member"]["installments"][number]
 
 function countOverdueMonths(member: MyChit["member"], asOf: string) {
     return member.installments.slice(1).filter((installment) => isLateInstallment(installment, asOf)).length;
-}
-
-function selectedPerkLabels(member: MyChit["member"]) {
-    return member.selectedPerkLabels?.length
-        ? member.selectedPerkLabels
-        : member.selectedPerkLabel
-            ? [member.selectedPerkLabel]
-            : [];
 }
 
 export default function MyChits() {
@@ -183,7 +176,7 @@ export default function MyChits() {
                         const completedCount = member.installments.filter((item) => item.status === "paid").length;
                         const progress = member.installments.length ? completedCount / member.installments.length * 100 : 0;
                         const overdueMonths = countOverdueMonths(member, currentDay);
-                        const chosenPerks = selectedPerkLabels(member);
+                        const chosenPerks = getSelectedChitPerkLabels(member, scheme?.perks);
                         const maxSelectablePerks = Math.min(
                             scheme?.maxSelectablePerks ?? (scheme?.perks?.length ? 1 : 0),
                             scheme?.perks?.length ?? 0
@@ -207,9 +200,11 @@ export default function MyChits() {
                                             {chosenPerks.length > 0 && <p className="mt-1 text-xs font-medium text-emerald-700">Selected perks: {chosenPerks.join(", ")}</p>}
                                         </div>
                                         {member.membershipStatus === "cancelled" ? (
-                                            <span className="shrink-0 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">Cancelled</span>
+                                            <span className="shrink-0 rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-800">Cancelled</span>
+                                        ) : member.payoutStatus === "redeemed" || member.redeemedAt ? (
+                                            <span className="shrink-0 rounded-full bg-sky-100 px-2.5 py-1 text-xs font-semibold text-sky-800">Redeemed</span>
                                         ) : member.payoutStatus === "ready" ? (
-                                            <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Ready for payout</span>
+                                            <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Ready for redemption</span>
                                         ) : remaining === 0 ? (
                                             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700"><FaCheckCircle /> Complete</span>
                                         ) : overdueMonths > 0 ? (
@@ -249,7 +244,7 @@ export default function MyChits() {
                                                                     return { ...state, [id]: event.target.checked ? [...current, perk.id] : current.filter((value) => value !== perk.id) };
                                                                 })}
                                                             />
-                                                            <span>{perk.label}</span>
+                                                            <span>{getChitPerkDisplayLabel(perk)}</span>
                                                         </label>;
                                                     })}
                                                 </div>
@@ -282,7 +277,7 @@ export default function MyChits() {
                                         <div className="rounded-xl bg-emerald-50 p-3"><p className="text-[11px] text-emerald-700">Paid</p><p className="mt-1 truncate text-sm font-bold text-emerald-900">{currency(member.totalPaid)}</p></div>
                                         <div className="rounded-xl bg-amber-50 p-3"><p className="text-[11px] text-amber-700">Remaining</p><p className="mt-1 truncate text-sm font-bold text-amber-950">{currency(remaining)}</p></div>
                                     </div>
-                                    {member.membershipStatus === "cancelled" && <div className="mt-3 rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
+                                    {member.membershipStatus === "cancelled" && <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
                                         Enrollment cancelled. Offline cracker settlement recorded for completed installments: <strong>{currency(member.settlementAmount ?? 0)}</strong>.
                                     </div>}
                                     <div className="mt-4">
@@ -303,10 +298,10 @@ export default function MyChits() {
                                             return <span key={item.dueDate} title={`${formatDate(item.dueDate)}: ${status}`} className={`rounded-full px-2 py-1 text-xs font-semibold ${color}`}>{new Date(`${item.dueDate}T00:00:00`).toLocaleDateString("en-IN", { month: "short" })}</span>;
                                         })}
                                     </div>
-                                    {nextInstallment && member.membershipStatus !== "cancelled" && <div className={`mt-4 rounded-xl border p-4 ${isLateInstallment(nextInstallment, currentDay) ? "border-amber-200 bg-amber-50/60" : "border-gray-200 bg-gray-50"}`}>
+                                    {nextInstallment && member.membershipStatus !== "cancelled" && <div className={`mt-4 rounded-xl border p-4 ${isLateInstallment(nextInstallment, currentDay) ? "border-amber-200 bg-amber-50/60" : "border-orange-200 bg-orange-50/60"}`}>
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <span className="text-xs font-medium text-gray-500">{isLateInstallment(nextInstallment, currentDay) ? "Overdue installment" : "Next installment"}</span>
-                                            <span className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-gray-700">Due on or before {formatDate(nextInstallment.dueDate)}</span>
+                                            <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${isLateInstallment(nextInstallment, currentDay) ? "bg-amber-200 text-amber-950" : "bg-orange-100 text-orange-900 ring-1 ring-orange-200"}`}>Due on or before {formatDate(nextInstallment.dueDate)}</span>
                                         </div>
                                         <p className="mt-2 text-lg font-bold text-gray-900">{currency(nextInstallment.amount - nextInstallment.paidAmount)}</p>
                                     </div>}

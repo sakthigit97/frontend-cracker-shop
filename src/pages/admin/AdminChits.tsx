@@ -15,6 +15,7 @@ import { createChit, deleteChit } from "../../services/chit.api";
 import type { ChitScheme } from "../../types/chit";
 import { useChitStore } from "../../store/chit.store";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
+import { getChitPerkDisplayLabel } from "../../utils/chitPerks";
 
 const fieldClass = "mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm";
 const currency = (amount: number) =>
@@ -273,7 +274,7 @@ export default function AdminChits() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                                 <h3 className="font-semibold text-gray-900">Scheme perks</h3>
-                                <p className="text-xs font-normal text-gray-500">Add benefit text or a flat/percentage discount. Customers pay the full package amount; chosen perks are available after all installments are paid.</p>
+                                <p className="text-xs font-normal text-gray-500">Add benefit text or a flat/percentage extra bonus. Customers pay the full package amount; chosen perks are available after all installments are paid.</p>
                             </div>
                             <button type="button" onClick={addPerk} disabled={form.perks.length >= 10} className="rounded-lg border border-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-[var(--color-primary)] disabled:opacity-40">+ Add perk</button>
                         </div>
@@ -282,19 +283,19 @@ export default function AdminChits() {
                                 <label className="text-sm font-medium">Perk type
                                     <select className={fieldClass} value={perk.kind} onChange={(event) => updatePerk(perk.key, { kind: event.target.value as PerkDraft["kind"] })}>
                                         <option value="benefit">Benefit text</option>
-                                        <option value="discount">Discount</option>
+                                        <option value="discount">Extra bonus</option>
                                     </select>
                                 </label>
                                 {perk.kind === "benefit" ? <label className="text-sm font-medium">Benefit
                                     <input className={fieldClass} required maxLength={160} placeholder="Free delivery within Tamil Nadu" value={perk.label} onChange={(event) => updatePerk(perk.key, { label: event.target.value })} />
                                 </label> : <div className="grid gap-3 sm:grid-cols-[1fr_1fr]">
-                                    <label className="text-sm font-medium">Discount type
+                                    <label className="text-sm font-medium">Bonus type
                                         <select className={fieldClass} value={perk.discountType} onChange={(event) => updatePerk(perk.key, { discountType: event.target.value as PerkDraft["discountType"] })}>
                                             <option value="flat">Flat amount</option>
                                             <option value="percentage">Percentage</option>
                                         </select>
                                     </label>
-                                    <label className="text-sm font-medium">Discount value
+                                    <label className="text-sm font-medium">Bonus value
                                         <input className={fieldClass} required type="number" min="0.01" step="0.01" max={perk.discountType === "percentage" ? 99.99 : undefined} value={perk.discountValue} onChange={(event) => updatePerk(perk.key, { discountValue: event.target.value })} />
                                     </label>
                                 </div>}
@@ -329,7 +330,7 @@ export default function AdminChits() {
                     <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
                         Base payable amount: <strong>{currency(payableAmount)}</strong>.
                         <span className="mt-1 block">Monthly installment: <strong>{currency(monthlyAmount)}</strong> for {tenureMonths} months. The final installment is adjusted for rounding.</span>
-                        <span className="mt-1 block">Customers pay the full package amount in installments. Any selected discount perk is a future benefit and is not deducted from these payments.</span>
+                        <span className="mt-1 block">Customers pay the full package amount in installments. Any selected extra bonus is a future benefit and is not deducted from these payments.</span>
                     </div>
                 </div>
 
@@ -464,7 +465,7 @@ export default function AdminChits() {
                                         {scheme.description && (
                                             <p className="mt-4 line-clamp-2 min-h-10 text-sm leading-5 text-gray-500">{scheme.description}</p>
                                         )}
-                                        {(scheme.perks?.length ?? 0) > 0 ? <div className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800"><p className="font-semibold">Customer perk options</p><ul className="mt-1 list-inside list-disc">{scheme.perks?.map((perk) => <li key={perk.id}>{perk.label}</li>)}</ul></div> : scheme.addOn && <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Perk: {scheme.addOn}</p>}
+                                        {(scheme.perks?.length ?? 0) > 0 ? <div className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800"><p className="font-semibold">Customer perk options</p><ul className="mt-1 list-inside list-disc">{scheme.perks?.map((perk) => <li key={perk.id}>{getChitPerkDisplayLabel(perk)}</li>)}</ul></div> : scheme.addOn && <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Perk: {scheme.addOn}</p>}
 
                                         <div className="mt-4 grid grid-cols-2 gap-2">
                                             <div className="rounded-xl bg-gray-50 p-3">

@@ -15,6 +15,7 @@ import type { ChitScheme } from "../types/chit";
 import { useChitStore } from "../store/chit.store";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
 import ChitTermsPanel from "../components/chit/ChitTermsPanel";
+import { getChitPerkDisplayLabel } from "../utils/chitPerks";
 
 const currency = (amount: number) =>
     `₹${Number(amount || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -176,6 +177,18 @@ export default function Chits() {
                             <p className="mt-1 max-w-2xl text-sm leading-6 text-white/70">
                                 Browse available plans and join before the enrollment deadline.
                             </p>
+                            <p className="mt-2 text-sm text-white/80">
+                                After joining, find your plan under Profile → My Chit Schemes.
+                                {isAuthenticated && user?.role === "USER" && (
+                                    <button
+                                        type="button"
+                                        onClick={() => navigate("/my-chits")}
+                                        className="ml-1 font-semibold text-white underline underline-offset-2"
+                                    >
+                                        View joined plans
+                                    </button>
+                                )}
+                            </p>
                         </div>
                     </div>
                     {!loading && (
@@ -273,7 +286,7 @@ export default function Chits() {
                                                         </div>
                                                     </div>
                                                     <p className="mt-4 line-clamp-2 min-h-10 text-sm leading-5 text-gray-500">
-                                                        {scheme.description || "Pay the full package amount over the scheme tenure and receive eligible selected perks after completion."}
+                                                        {scheme.description || "Pay the full package amount over the scheme tenure and receive selected perks after completion."}
                                                     </p>
                                                     {perks.length > 0 && <div className="mt-4 rounded-lg bg-emerald-50 px-3 py-3 text-sm text-emerald-900">
                                                         <p className="font-semibold">Choose up to {maxSelectablePerks} {maxSelectablePerks === 1 ? "perk" : "perks"}</p>
@@ -297,11 +310,11 @@ export default function Chits() {
                                                                         })}
                                                                         className="mt-0.5 accent-[var(--color-primary)]"
                                                                     />
-                                                                    <span>{perk.label}</span>
+                                                                    <span>{getChitPerkDisplayLabel(perk)}</span>
                                                                 </label>;
                                                             })}
                                                         </div>
-                                                        <p className="mt-2 text-xs">Selected perks are provided after the chit is fully paid. Perk discounts are not deducted from installments.</p>
+                                                        <p className="mt-2 text-xs">Selected perks are provided after the chit is fully paid. Any extra bonus is not deducted from installments.</p>
                                                     </div>}
                                                     <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
                                                         <div className="rounded-xl bg-gray-50 p-3">

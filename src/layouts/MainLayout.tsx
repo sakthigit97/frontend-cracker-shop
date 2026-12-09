@@ -3,6 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { Outlet } from "react-router-dom";
 import Header from "../components/layout/Header";
 import Footer from "../components/layout/Footer";
+import ChitRedemptionBanner from "../components/chit/ChitRedemptionBanner";
 
 export default function MainLayout() {
   const mainRef = useRef<HTMLElement>(null);
@@ -76,6 +77,7 @@ export default function MainLayout() {
         ref={mainRef}
         className="flex-1 overflow-y-auto bg-[var(--color-background)] pt-16"
       >
+        <ChitRedemptionBanner />
         <div key={refreshKey}>
           <Outlet />
         </div>
