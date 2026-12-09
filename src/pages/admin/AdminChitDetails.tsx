@@ -10,11 +10,12 @@ import {
     FaUsers,
 } from "react-icons/fa";
 import { useAlert } from "../../store/alert.store";
-import { cancelChitMembership, editChitPayment, recordChitPayment, updateChitMembership } from "../../services/chit.api";
+import { cancelChitMembership, editChitPayment, markChitRedeemed, recordChitPayment, updateChitMembership } from "../../services/chit.api";
 import type { ChitMember, ChitPayment } from "../../types/chit";
 import { useChitStore } from "../../store/chit.store";
 import { useConfigStore } from "../../store/config.store";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
+import { getChitPerkDisplayLabel, getSelectedChitPerkLabels } from "../../utils/chitPerks";
 
 const EMPTY_MEMBERS: ChitMember[] = [];
 // recordId is the actual DynamoDB key. Prefer it so legacy memberships whose
@@ -59,14 +60,6 @@ function isLateInstallment(installment: ChitMember["installments"][number], asOf
         return dates.length > 0 && dates[dates.length - 1] > installment.dueDate;
     }
     return installment.dueDate < asOf;
-}
-
-function selectedPerkLabels(member: ChitMember) {
-    return member.selectedPerkLabels?.length
-        ? member.selectedPerkLabels
-        : member.selectedPerkLabel
-            ? [member.selectedPerkLabel]
-            : [];
 }
 
 interface PaymentEditForm {
@@ -114,6 +107,9 @@ export default function AdminChitDetails() {
     const [editQuantities, setEditQuantities] = useState<Record<string, number>>({});
     const [editPerks, setEditPerks] = useState<Record<string, string[]>>({});
     const [pendingCancellation, setPendingCancellation] = useState<ChitMember | null>(null);
+    const [pendingRedemption, setPendingRedemption] = useState<ChitMember | null>(null);
+    const [redemptionComment, setRedemptionComment] = useState("");
+    const [redemptionCommentError, setRedemptionCommentError] = useState("");
     const [editingPayment, setEditingPayment] = useState<{ member: ChitMember; dueDate: string; index: number; key: string } | null>(null);
     const [paymentEditForm, setPaymentEditForm] = useState<PaymentEditForm | null>(null);
     const config = useConfigStore((state) => state.config);
@@ -174,7 +170,7 @@ export default function AdminChitDetails() {
             showAlert({
                 type: "success",
                 message: readyForPayout
-                    ? "Final payment recorded. This enrollment is ready for payout."
+                    ? "Final payment recorded. This enrollment is ready for redemption."
                     : "Payment recorded.",
             });
             await load(true);
@@ -220,6 +216,32 @@ export default function AdminChitDetails() {
             await load(true);
         } catch (error) {
             showAlert({ type: "error", message: error instanceof Error ? error.message : "Unable to cancel the enrollment." });
+        }
+    };
+
+    const confirmRedeemMembership = async () => {
+        if (!pendingRedemption) return;
+        const comment = redemptionComment.trim();
+        if (!comment) {
+            setRedemptionCommentError("Enter the redeemed order ID or a short comment.");
+            return;
+        }
+        try {
+            setSavingKey(membershipKey(pendingRedemption));
+            await markChitRedeemed(chitId, membershipKey(pendingRedemption), comment);
+            setPendingRedemption(null);
+            setRedemptionComment("");
+            setRedemptionCommentError("");
+            showAlert({ type: "success", message: "Enrollment marked as redeemed." });
+            await load(true);
+        } catch (error) {
+            console.error("Unable to mark chit enrollment as redeemed:", error);
+            showAlert({
+                type: "error",
+                message: error instanceof Error ? error.message : "Unable to mark the enrollment as redeemed.",
+            });
+        } finally {
+            setSavingKey(null);
         }
     };
 
@@ -389,7 +411,7 @@ export default function AdminChitDetails() {
                             );
                             const overdueMonths = countOverdueMonths(member, today());
                             const eligibleMonth = member.installments.find((item) => item.status !== "paid" && item.dueDate.slice(0, 7) <= today().slice(0, 7))?.dueDate;
-                            const chosenPerks = selectedPerkLabels(member);
+                            const chosenPerks = getSelectedChitPerkLabels(member, scheme.perks);
                             const memberMaxSelectablePerks = Math.min(scheme.maxSelectablePerks ?? ((scheme.perks?.length ?? 0) ? 1 : 0), scheme.perks?.length ?? 0);
                             const historyEntries = member.installments.flatMap((installment) =>
                                 installment.paymentHistory.map((payment, index) => ({ installment, payment, index }))
@@ -409,7 +431,8 @@ export default function AdminChitDetails() {
                                                     <p className="mt-1 text-xs text-gray-400">
                                                         Joined {new Date(member.joinedAt).toLocaleDateString("en-IN")} · Quantity {member.quantity ?? 1}
                                                     </p>
-                                                    {member.membershipStatus === "cancelled" ? <span className="mt-2 inline-flex rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">Cancelled</span> : member.payoutStatus === "ready" && <span className="mt-2 inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">Ready for payout</span>}
+                                                    {member.membershipStatus === "cancelled" ? <span className="mt-2 inline-flex rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-800">Cancelled</span> : member.payoutStatus === "redeemed" || member.redeemedAt ? <span className="mt-2 inline-flex rounded-full bg-sky-100 px-2.5 py-1 text-xs font-semibold text-sky-800">Redeemed</span> : member.payoutStatus === "ready" && <span className="mt-2 inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">Ready for redemption</span>}
+                                                    {member.payoutStatus === "redeemed" && member.redemptionComment && <p className="mt-2 text-xs text-gray-600">Redemption comment: {member.redemptionComment}</p>}
                                                 </div>
                                             </div>
                                             <div className={`grid grid-cols-2 gap-2 sm:min-w-80 ${overdueMonths > 0 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
@@ -428,7 +451,7 @@ export default function AdminChitDetails() {
                                             </div>
                                         </div>
 
-                                        {member.membershipStatus === "cancelled" && <div className="mt-4 rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
+                                        {member.membershipStatus === "cancelled" && <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
                                             Enrollment cancelled. Offline cracker settlement recorded for completed installments: <strong>{currency(member.settlementAmount ?? 0)}</strong>. Payment records are retained.
                                         </div>}
 
@@ -458,7 +481,7 @@ export default function AdminChitDetails() {
                                                                         };
                                                                     })}
                                                                 />
-                                                                <span>{perk.label}</span>
+                                                                <span>{getChitPerkDisplayLabel(perk)}</span>
                                                             </label>;
                                                         })}
                                                     </div>
@@ -474,7 +497,11 @@ export default function AdminChitDetails() {
                                                 </div>
                                             </div>}
                                         </div>}
-                                        {member.membershipStatus !== "cancelled" && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-100 bg-rose-50/50 p-3">
+                                        {member.payoutStatus === "ready" && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 p-3">
+                                            <p className="text-xs text-sky-900">All installments are paid. Mark this enrollment as redeemed when settlement is complete.</p>
+                                            <button type="button" onClick={() => { setRedemptionComment(""); setRedemptionCommentError(""); setPendingRedemption(member); }} disabled={savingKey === memberId} className="rounded-lg border border-sky-300 bg-white px-3 py-2 text-xs font-semibold text-sky-800 disabled:opacity-50">Mark as redeemed</button>
+                                        </div>}
+                                        {member.membershipStatus !== "cancelled" && member.payoutStatus !== "redeemed" && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-100 bg-rose-50/50 p-3">
                                             <p className="text-xs text-gray-600">Admin cancellation preserves payment history and records completed installments for offline cracker settlement.</p>
                                             <button type="button" onClick={() => void cancelMembership(member)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">Cancel enrollment</button>
                                         </div>}
@@ -508,7 +535,7 @@ export default function AdminChitDetails() {
                                                             <p className="text-sm font-semibold text-gray-900">
                                                                 {isOverdue ? "Overdue installment" : "Next installment"}
                                                             </p>
-                                                            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${isOverdue ? "bg-amber-100 text-amber-900" : "bg-blue-100 text-blue-700"}`}>
+                                                            <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${isOverdue ? "bg-amber-200 text-amber-950" : "bg-orange-100 text-orange-900 ring-1 ring-orange-200"}`}>
                                                                 <FaCalendarAlt className="mr-1 inline" />
                                                                 Due on or before {dateLabel(nextInstallment.dueDate)}
                                                             </span>
@@ -560,7 +587,7 @@ export default function AdminChitDetails() {
                                         ) : (
                                             <div className="mt-5 flex items-center gap-2 rounded-xl bg-emerald-50 p-4 text-sm font-medium text-emerald-800">
                                                 <FaCheckCircle />
-                                                {member.payoutStatus === "ready" ? "This enrollment is ready for payout." : "All installments are complete."}
+                                                {member.payoutStatus === "redeemed" ? "This enrollment has been redeemed." : member.payoutStatus === "ready" ? "This enrollment is ready for redemption." : "All installments are complete."}
                                             </div>
                                         ))}
 
@@ -591,7 +618,7 @@ export default function AdminChitDetails() {
                                                                     Received {currency(payment.amount)} on {payment.receivedDate ? dateLabel(payment.receivedDate) : new Date(payment.receivedAt).toLocaleDateString("en-IN")} · Collected by {payment.receivedBy}{payment.paidIntoAccount ? ` · Paid into ${payment.paidIntoAccount}` : payment.paidIntoAccountId ? ` · Paid into ${accountLabel(payment.paidIntoAccountId)}` : ""}{payment.note ? ` · ${payment.note}` : ""}
                                                                 </p>
                                                                 </div>
-                                                                {member.membershipStatus !== "cancelled" && !isEditingThisPayment && <button type="button" onClick={() => beginEditPayment(member, installment.dueDate, payment, index)} className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700">Edit payment</button>}
+                                                                {member.membershipStatus !== "cancelled" && member.payoutStatus !== "redeemed" && !isEditingThisPayment && <button type="button" onClick={() => beginEditPayment(member, installment.dueDate, payment, index)} className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700">Edit payment</button>}
                                                             </div>
                                                             {isEditingThisPayment && paymentEditForm && <form className="mt-3 grid gap-2 border-t border-gray-200 pt-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void savePaymentEdit(); }}>
                                                                 <label className="text-xs text-gray-500">Amount received
@@ -642,6 +669,35 @@ export default function AdminChitDetails() {
                 confirmText="Cancel enrollment"
                 onConfirm={confirmCancelMembership}
                 onCancel={() => setPendingCancellation(null)}
+            />
+            <ConfirmDialog
+                open={Boolean(pendingRedemption)}
+                title="Mark enrollment as redeemed?"
+                description={pendingRedemption
+                    ? `Mark ${pendingRedemption.name}'s fully paid chit enrollment as redeemed? Record the related order ID or redemption note below. This only updates its status; it will not link or allocate an order.`
+                    : undefined}
+                message={
+                    <label className="block text-sm font-medium text-gray-700">
+                        Redemption comment
+                        <textarea
+                            value={redemptionComment}
+                            onChange={(event) => {
+                                setRedemptionComment(event.target.value);
+                                setRedemptionCommentError("");
+                            }}
+                            maxLength={200}
+                            rows={3}
+                            placeholder="Enter order ID or redemption note"
+                            aria-invalid={Boolean(redemptionCommentError)}
+                            aria-describedby={redemptionCommentError ? "redemption-comment-error" : undefined}
+                            className="mt-1 w-full resize-y rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+                        />
+                        {redemptionCommentError && <span id="redemption-comment-error" role="alert" className="mt-1 block text-xs text-red-600">{redemptionCommentError}</span>}
+                    </label>
+                }
+                confirmText="Mark redeemed"
+                onConfirm={confirmRedeemMembership}
+                onCancel={() => setPendingRedemption(null)}
             />
         </div>
     );

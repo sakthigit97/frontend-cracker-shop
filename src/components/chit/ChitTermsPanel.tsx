@@ -7,11 +7,11 @@ const terms = [
     },
     {
         title: "Partial payments",
-        text: "Installments are due in full. A partial payment is treated as a missed or delayed payment and forfeits scheme perks.",
+        text: "Installments are due in full. A partial payment is treated as a missed or delayed payment and may make the enrollment ineligible for scheme perks.",
     },
     {
-        title: "Perks and discounts",
-        text: "Pay the full package amount through the chit installments. Selected perks, including discounts, are available only after all installments are paid; a perk discount is never deducted from an installment.",
+        title: "Perks and extra bonuses",
+        text: "Pay the full package amount through the chit installments. Selected perks are available only after all installments are paid; value-based discounts are shown as extra bonuses and are never deducted from an installment.",
     },
     {
         title: "Online order timing",

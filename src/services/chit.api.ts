@@ -105,3 +105,11 @@ export function editChitPayment(
         API_BASE_URL
     );
 }
+
+export function markChitRedeemed(chitId: string, membershipId: string, comment: string): Promise<ChitMember> {
+    return apiFetch(
+        `/admin/chits/${encodeURIComponent(chitId)}/members/${encodeURIComponent(membershipId)}/redeem`,
+        { method: "POST", body: JSON.stringify({ comment }) },
+        API_BASE_URL
+    );
+}
