@@ -22,8 +22,12 @@ const terms = [
         text: "Only one online order is permitted per completed chit enrollment. Each enrollment, including multiple enrollments in one scheme, is tracked separately and requires a separate order.",
     },
     {
-        title: "Shipping and transport",
-        text: "Shipping and transportation charges are the customer's responsibility unless free delivery or transport is explicitly included as a perk.",
+        title: "Shipping and Transportation",
+        text: "Standard Charges: All shipping and transportation fees are the sole responsibility of the customer, unless free delivery is explicitly offered as a promotional perk or scheme benefit.",
+    },
+    {
+        title: "Chit Scheme Exemption",
+        text: "Where free delivery is included as a benefit under a chit scheme, the shipping fee waiver applies strictly to the portion of the order covered by the total chit scheme value. If the total order value exceeds the chit scheme amount, the customer will be charged shipping and transportation fees on the excess order balance.",
     },
     {
         title: "Early exit",

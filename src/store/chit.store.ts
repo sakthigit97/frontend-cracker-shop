@@ -5,7 +5,7 @@ import {
     listChitMembers,
     listMyChits,
 } from "../services/chit.api";
-import type { ChitMember, ChitScheme, MyChit } from "../types/chit";
+import type { AdminChitList, ChitMember, ChitMemberStatusCounts, ChitScheme, MyChit } from "../types/chit";
 
 const CACHE_TTL = 60 * 1000;
 
@@ -18,6 +18,7 @@ interface ChitStore {
     availableChits: ChitScheme[];
     myChits: MyChit[];
     adminChits: ChitScheme[];
+    adminMemberStatusCounts: ChitMemberStatusCounts;
     membersByChitId: Record<string, { scheme: ChitScheme; members: ChitMember[] }>;
     customerFetchedAt: number | null;
     availableFetchedAt: number | null;
@@ -30,7 +31,7 @@ interface ChitStore {
     };
     fetchCustomerData: (force?: boolean) => Promise<void>;
     fetchAvailableChits: (force?: boolean) => Promise<ChitScheme[]>;
-    fetchAdminChits: (force?: boolean) => Promise<ChitScheme[]>;
+    fetchAdminChits: (force?: boolean) => Promise<void>;
     fetchChitMembers: (
         chitId: string,
         force?: boolean
@@ -85,6 +86,12 @@ export const useChitStore = create<ChitStore>((set, get) => {
         availableChits: [],
         myChits: [],
         adminChits: [],
+        adminMemberStatusCounts: {
+            inProgress: 0,
+            cancelled: 0,
+            readyForRedemption: 0,
+            redeemed: 0,
+        },
         membersByChitId: {},
         customerFetchedAt: null,
         availableFetchedAt: null,
@@ -147,11 +154,14 @@ export const useChitStore = create<ChitStore>((set, get) => {
         },
         fetchAdminChits: (force = false) => {
             const state = get();
-            const cached: CachedValue<ChitScheme[]> | null =
+            const cached: CachedValue<AdminChitList> | null =
                 state.adminFetchedAt === null
                     ? null
                     : {
-                        value: state.adminChits,
+                        value: {
+                            schemes: state.adminChits,
+                            statusCounts: state.adminMemberStatusCounts,
+                        },
                         fetchedAt: state.adminFetchedAt,
                     };
 
@@ -164,9 +174,12 @@ export const useChitStore = create<ChitStore>((set, get) => {
                     set((current) => ({
                         loading: { ...current.loading, admin },
                     })),
-                (adminChits, adminFetchedAt) =>
-                    set({ adminChits, adminFetchedAt })
-            );
+                (result, adminFetchedAt) => set({
+                    adminChits: result.schemes,
+                    adminMemberStatusCounts: result.statusCounts,
+                    adminFetchedAt,
+                })
+            ).then(() => undefined);
         },
         fetchChitMembers: (chitId, force = false) => {
             const state = get();
@@ -215,6 +228,12 @@ export const useChitStore = create<ChitStore>((set, get) => {
                 availableChits: [],
                 myChits: [],
                 adminChits: [],
+                adminMemberStatusCounts: {
+                    inProgress: 0,
+                    cancelled: 0,
+                    readyForRedemption: 0,
+                    redeemed: 0,
+                },
                 membersByChitId: {},
                 customerFetchedAt: null,
                 availableFetchedAt: null,

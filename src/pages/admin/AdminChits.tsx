@@ -80,6 +80,7 @@ export default function AdminChits() {
     const navigate = useNavigate();
     const { showAlert } = useAlert();
     const schemes = useChitStore((state) => state.adminChits);
+    const memberStatusCounts = useChitStore((state) => state.adminMemberStatusCounts);
     const fetchAdminChits = useChitStore((state) => state.fetchAdminChits);
     const [form, setForm] = useState<FormState>(emptyForm);
     const [loading, setLoading] = useState(true);
@@ -147,14 +148,6 @@ export default function AdminChits() {
         (page - 1) * PAGE_SIZE,
         page * PAGE_SIZE
     );
-    const statusCounts = schemes.reduce(
-        (counts, scheme) => {
-            counts[getSchemeStatus(scheme, today)] += 1;
-            return counts;
-        },
-        { Upcoming: 0, Active: 0, Completed: 0 }
-    );
-
     const updateField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
         setForm((current) => ({ ...current, [key]: value }));
     };
@@ -358,18 +351,19 @@ export default function AdminChits() {
             </form>
 
             <section className="space-y-5">
-                <div className="flex flex-col gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-col gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
                     <div>
-                        <h2 className="text-xl font-semibold text-gray-900">All schemes</h2>
+                        <h2 className="text-xl font-semibold text-gray-900">Overall chit status</h2>
                         <p className="mt-1 text-sm text-gray-500">
-                            Browse schemes, check dates, and open member payment records.
+                            Enrollment totals across all chit schemes.
                         </p>
                     </div>
-                    <div className="grid grid-cols-3 gap-2 sm:min-w-[330px]">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:min-w-[500px]">
                         {[
-                            ["Upcoming", statusCounts.Upcoming, "text-blue-700 bg-blue-50"],
-                            ["Active", statusCounts.Active, "text-emerald-700 bg-emerald-50"],
-                            ["Completed", statusCounts.Completed, "text-gray-600 bg-gray-100"],
+                            ["In progress", memberStatusCounts.inProgress, "text-blue-700 bg-blue-50"],
+                            ["Cancelled", memberStatusCounts.cancelled, "text-rose-700 bg-rose-50"],
+                            ["Ready for redemption", memberStatusCounts.readyForRedemption, "text-emerald-700 bg-emerald-50"],
+                            ["Redeemed", memberStatusCounts.redeemed, "text-sky-700 bg-sky-50"],
                         ].map(([label, count, color]) => (
                             <div key={label} className={`rounded-xl px-3 py-2 text-center ${color}`}>
                                 <p className="text-lg font-bold">{count}</p>

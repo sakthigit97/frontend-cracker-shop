@@ -1,5 +1,5 @@
 import { apiFetch } from "./api";
-import type { ChitMember, ChitScheme, MyChit } from "../types/chit";
+import type { AdminChitList, ChitMember, ChitScheme, MyChit } from "../types/chit";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL_V1;
 
@@ -31,7 +31,7 @@ export function cancelChitMembership(chitId: string, membershipId: string) {
     }, API_BASE_URL);
 }
 
-export function listAdminChits(): Promise<ChitScheme[]> {
+export function listAdminChits(): Promise<AdminChitList> {
     return apiFetch("/admin/chits", {}, API_BASE_URL);
 }
 
@@ -110,6 +110,14 @@ export function markChitRedeemed(chitId: string, membershipId: string, comment: 
     return apiFetch(
         `/admin/chits/${encodeURIComponent(chitId)}/members/${encodeURIComponent(membershipId)}/redeem`,
         { method: "POST", body: JSON.stringify({ comment }) },
+        API_BASE_URL
+    );
+}
+
+export function revertChitRedemption(chitId: string, membershipId: string, reason: string): Promise<ChitMember> {
+    return apiFetch(
+        `/admin/chits/${encodeURIComponent(chitId)}/members/${encodeURIComponent(membershipId)}/revert-redemption`,
+        { method: "POST", body: JSON.stringify({ reason }) },
         API_BASE_URL
     );
 }
