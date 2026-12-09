@@ -10,7 +10,7 @@ import {
     FaUsers,
 } from "react-icons/fa";
 import { useAlert } from "../../store/alert.store";
-import { cancelChitMembership, editChitPayment, markChitRedeemed, recordChitPayment, updateChitMembership } from "../../services/chit.api";
+import { cancelChitMembership, editChitPayment, markChitRedeemed, recordChitPayment, revertChitRedemption, updateChitMembership } from "../../services/chit.api";
 import type { ChitMember, ChitPayment } from "../../types/chit";
 import { useChitStore } from "../../store/chit.store";
 import { useConfigStore } from "../../store/config.store";
@@ -110,6 +110,9 @@ export default function AdminChitDetails() {
     const [pendingRedemption, setPendingRedemption] = useState<ChitMember | null>(null);
     const [redemptionComment, setRedemptionComment] = useState("");
     const [redemptionCommentError, setRedemptionCommentError] = useState("");
+    const [pendingRedemptionReversal, setPendingRedemptionReversal] = useState<ChitMember | null>(null);
+    const [redemptionReversalReason, setRedemptionReversalReason] = useState("");
+    const [redemptionReversalReasonError, setRedemptionReversalReasonError] = useState("");
     const [editingPayment, setEditingPayment] = useState<{ member: ChitMember; dueDate: string; index: number; key: string } | null>(null);
     const [paymentEditForm, setPaymentEditForm] = useState<PaymentEditForm | null>(null);
     const config = useConfigStore((state) => state.config);
@@ -239,6 +242,32 @@ export default function AdminChitDetails() {
             showAlert({
                 type: "error",
                 message: error instanceof Error ? error.message : "Unable to mark the enrollment as redeemed.",
+            });
+        } finally {
+            setSavingKey(null);
+        }
+    };
+
+    const confirmRevertRedemption = async () => {
+        if (!pendingRedemptionReversal) return;
+        const reason = redemptionReversalReason.trim();
+        if (!reason) {
+            setRedemptionReversalReasonError("Enter a reason for reverting redemption.");
+            return;
+        }
+        try {
+            setSavingKey(membershipKey(pendingRedemptionReversal));
+            await revertChitRedemption(chitId, membershipKey(pendingRedemptionReversal), reason);
+            setPendingRedemptionReversal(null);
+            setRedemptionReversalReason("");
+            setRedemptionReversalReasonError("");
+            showAlert({ type: "success", message: "Redemption reverted. Enrollment is ready for redemption; audit history is preserved." });
+            await load(true);
+        } catch (error) {
+            console.error("Unable to revert chit redemption:", error);
+            showAlert({
+                type: "error",
+                message: error instanceof Error ? error.message : "Unable to revert the redemption.",
             });
         } finally {
             setSavingKey(null);
@@ -389,6 +418,7 @@ export default function AdminChitDetails() {
                             </div>
                         ) : filteredMembers.map((member) => {
                             const memberId = membershipKey(member);
+                            const isRedeemed = member.payoutStatus === "redeemed" || Boolean(member.redeemedAt);
                             const canManage = member.membershipStatus !== "cancelled" && member.totalPaid === 0 && member.installments.every((item) => item.status === "pending" && item.paidAmount === 0 && item.paymentHistory.length === 0);
                             const isEditing = editingMembershipId === memberId;
                             const nextInstallment = member.installments.find(
@@ -431,8 +461,20 @@ export default function AdminChitDetails() {
                                                     <p className="mt-1 text-xs text-gray-400">
                                                         Joined {new Date(member.joinedAt).toLocaleDateString("en-IN")} · Quantity {member.quantity ?? 1}
                                                     </p>
-                                                    {member.membershipStatus === "cancelled" ? <span className="mt-2 inline-flex rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-800">Cancelled</span> : member.payoutStatus === "redeemed" || member.redeemedAt ? <span className="mt-2 inline-flex rounded-full bg-sky-100 px-2.5 py-1 text-xs font-semibold text-sky-800">Redeemed</span> : member.payoutStatus === "ready" && <span className="mt-2 inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">Ready for redemption</span>}
-                                                    {member.payoutStatus === "redeemed" && member.redemptionComment && <p className="mt-2 text-xs text-gray-600">Redemption comment: {member.redemptionComment}</p>}
+                                                    {member.membershipStatus === "cancelled" ? <span className="mt-2 inline-flex rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-800">Cancelled</span> : isRedeemed ? <span className="mt-2 inline-flex rounded-full bg-sky-100 px-2.5 py-1 text-xs font-semibold text-sky-800">Redeemed</span> : member.payoutStatus === "ready" && <span className="mt-2 inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">Ready for redemption</span>}
+                                                    {isRedeemed && member.redemptionComment && <p className="mt-2 text-xs text-gray-600">Redemption comment: {member.redemptionComment}</p>}
+                                                    {member.redemptionHistory && member.redemptionHistory.length > 0 && <details className="mt-2 text-xs text-gray-600">
+                                                        <summary className="cursor-pointer font-semibold">Redemption audit history ({member.redemptionHistory.length})</summary>
+                                                        <ul className="mt-1 space-y-1">
+                                                            {member.redemptionHistory.map((entry, index) => (
+                                                                <li key={`${entry.at}-${index}`}>
+                                                                    {entry.action === "redeemed"
+                                                                        ? `Marked redeemed on ${new Date(entry.at).toLocaleString("en-IN")} by ${entry.by}: ${entry.comment}`
+                                                                        : `Reverted on ${new Date(entry.at).toLocaleString("en-IN")} by ${entry.by}: ${entry.reason}`}
+                                                                </li>
+                                                            ))}
+                                                        </ul>
+                                                    </details>}
                                                 </div>
                                             </div>
                                             <div className={`grid grid-cols-2 gap-2 sm:min-w-80 ${overdueMonths > 0 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
@@ -501,7 +543,11 @@ export default function AdminChitDetails() {
                                             <p className="text-xs text-sky-900">All installments are paid. Mark this enrollment as redeemed when settlement is complete.</p>
                                             <button type="button" onClick={() => { setRedemptionComment(""); setRedemptionCommentError(""); setPendingRedemption(member); }} disabled={savingKey === memberId} className="rounded-lg border border-sky-300 bg-white px-3 py-2 text-xs font-semibold text-sky-800 disabled:opacity-50">Mark as redeemed</button>
                                         </div>}
-                                        {member.membershipStatus !== "cancelled" && member.payoutStatus !== "redeemed" && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-100 bg-rose-50/50 p-3">
+                                        {member.membershipStatus !== "cancelled" && isRedeemed && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                                            <p className="text-xs text-amber-900">Use this only to correct a mistaken redemption. The enrollment will return to ready for redemption, and the audit history will be retained.</p>
+                                            <button type="button" onClick={() => { setRedemptionReversalReason(""); setRedemptionReversalReasonError(""); setPendingRedemptionReversal(member); }} disabled={savingKey === memberId} className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-900 disabled:opacity-50">Revert redeemed status</button>
+                                        </div>}
+                                        {member.membershipStatus !== "cancelled" && !isRedeemed && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-100 bg-rose-50/50 p-3">
                                             <p className="text-xs text-gray-600">Admin cancellation preserves payment history and records completed installments for offline cracker settlement.</p>
                                             <button type="button" onClick={() => void cancelMembership(member)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">Cancel enrollment</button>
                                         </div>}
@@ -587,7 +633,7 @@ export default function AdminChitDetails() {
                                         ) : (
                                             <div className="mt-5 flex items-center gap-2 rounded-xl bg-emerald-50 p-4 text-sm font-medium text-emerald-800">
                                                 <FaCheckCircle />
-                                                {member.payoutStatus === "redeemed" ? "This enrollment has been redeemed." : member.payoutStatus === "ready" ? "This enrollment is ready for redemption." : "All installments are complete."}
+                                                {isRedeemed ? "This enrollment has been redeemed." : member.payoutStatus === "ready" ? "This enrollment is ready for redemption." : "All installments are complete."}
                                             </div>
                                         ))}
 
@@ -618,7 +664,7 @@ export default function AdminChitDetails() {
                                                                     Received {currency(payment.amount)} on {payment.receivedDate ? dateLabel(payment.receivedDate) : new Date(payment.receivedAt).toLocaleDateString("en-IN")} · Collected by {payment.receivedBy}{payment.paidIntoAccount ? ` · Paid into ${payment.paidIntoAccount}` : payment.paidIntoAccountId ? ` · Paid into ${accountLabel(payment.paidIntoAccountId)}` : ""}{payment.note ? ` · ${payment.note}` : ""}
                                                                 </p>
                                                                 </div>
-                                                                {member.membershipStatus !== "cancelled" && member.payoutStatus !== "redeemed" && !isEditingThisPayment && <button type="button" onClick={() => beginEditPayment(member, installment.dueDate, payment, index)} className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700">Edit payment</button>}
+                                                                {member.membershipStatus !== "cancelled" && !isRedeemed && !isEditingThisPayment && <button type="button" onClick={() => beginEditPayment(member, installment.dueDate, payment, index)} className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700">Edit payment</button>}
                                                             </div>
                                                             {isEditingThisPayment && paymentEditForm && <form className="mt-3 grid gap-2 border-t border-gray-200 pt-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void savePaymentEdit(); }}>
                                                                 <label className="text-xs text-gray-500">Amount received
@@ -698,6 +744,39 @@ export default function AdminChitDetails() {
                 confirmText="Mark redeemed"
                 onConfirm={confirmRedeemMembership}
                 onCancel={() => setPendingRedemption(null)}
+            />
+            <ConfirmDialog
+                open={Boolean(pendingRedemptionReversal)}
+                title="Revert redeemed status?"
+                description={pendingRedemptionReversal
+                    ? `Revert ${pendingRedemptionReversal.name}'s redeemed status? The enrollment will return to ready for redemption, and this action will be saved in the audit history. This does not cancel or alter any order or payment.`
+                    : undefined}
+                message={
+                    <label className="block text-sm font-medium text-gray-700">
+                        Reason for reversal
+                        <textarea
+                            value={redemptionReversalReason}
+                            onChange={(event) => {
+                                setRedemptionReversalReason(event.target.value);
+                                setRedemptionReversalReasonError("");
+                            }}
+                            maxLength={200}
+                            rows={3}
+                            placeholder="Explain why this redemption is being reverted"
+                            aria-invalid={Boolean(redemptionReversalReasonError)}
+                            aria-describedby={redemptionReversalReasonError ? "redemption-reversal-reason-error" : undefined}
+                            className="mt-1 w-full resize-y rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+                        />
+                        {redemptionReversalReasonError && <span id="redemption-reversal-reason-error" role="alert" className="mt-1 block text-xs text-red-600">{redemptionReversalReasonError}</span>}
+                    </label>
+                }
+                confirmText="Revert to ready"
+                onConfirm={confirmRevertRedemption}
+                onCancel={() => {
+                    setPendingRedemptionReversal(null);
+                    setRedemptionReversalReason("");
+                    setRedemptionReversalReasonError("");
+                }}
             />
         </div>
     );
